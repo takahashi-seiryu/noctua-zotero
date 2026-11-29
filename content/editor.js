@@ -678,11 +678,22 @@ window.startNoctuaNotes = function (host) {
     if(reading){message("Switch to editing mode to apply the assistant's proposal.");return false;}
     if(stamp!==contentSnapshot() && !window.confirm("The note changed while the assistant was working. Apply its proposal anyway? Undo restores your current version."))return false;
     pads.forEach(p=>p.finish());
+    replaceContent(proposal);
+    return true;
+  }
+  // The paper chat's proposal for a note that is open here: applied as one undoable step, but only onto
+  // the exact content the assistant saw. Reading mode does not block it; the user approved it in the chat.
+  function applyExternal(proposal, base) {
+    pads.forEach(p=>p.finish());
+    if(contentSnapshot()!==JSON.stringify({title:base.title,preamble:base.preamble,blocks:base.blocks}))return false;
+    replaceContent(JSON.parse(JSON.stringify(proposal)));
+    return true;
+  }
+  function replaceContent(proposal) {
     doc.title=proposal.title;doc.preamble=proposal.preamble;doc.blocks=clone(proposal.blocks);
     editing=null;render();change();
     document.title="Noctua Notes — "+doc.title;host.onTitle?.(doc.title);
     if(doc.preamble.trim()){$("preamble-panel").hidden=false;$("preamble-panel").open=true;}
-    return true;
   }
   // Reading mode: the note can be scrolled, selected and cited from, but nothing can be changed by accident.
   const modeButton=$("mode-toggle");
@@ -743,5 +754,5 @@ window.startNoctuaNotes = function (host) {
       return result;
     } finally {remoteBusy=false;document.body.inert=wasInert;}
   }
-  window.NoctuaNotesEditor={getDocument:()=>clone(doc),save,reload,exportSource,takeCloseSnapshot,remoteState,applyRemote};
+  window.NoctuaNotesEditor={getDocument:()=>clone(doc),applyExternal,save,reload,exportSource,takeCloseSnapshot,remoteState,applyRemote};
 };

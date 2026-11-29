@@ -111,6 +111,89 @@ async function startup({id, version, rootURI}) {
         text: result.text, annotations
       };
     },
+    // The notes that belong to a paper: its Noctua notes (an open editor's unsaved content wins) and its
+    // Zotero child notes. Legacy generated previews of Noctua notes are left out.
+    paperParent(item) {
+      const parent = item?.isRegularItem?.() ? item : (item?.parentID ? Zotero.Items.get(item.parentID) : null);
+      return parent && !parent.deleted && parent.isRegularItem() ? parent : null;
+    },
+    openNoctua(key) {
+      return [...this.tabs.values()].find(entry => entry.session.item?.key === key && entry.editorWindow?.NoctuaNotesEditor);
+    },
+    async paperNotes(item) {
+      const parent = this.paperParent(item);
+      if (!parent || parent.libraryID !== Zotero.Libraries.userLibraryID || !parent.library?.editable) return {canCreate:false, noctua:[], zotero:[]};
+      const noctua = [], zotero = [], sources = new Set();
+      for (const id of parent.getAttachments()) {
+        const source = Zotero.Items.get(id);
+        if (!source || source.deleted || !storage.isSource(source)) continue;
+        sources.add(source.key);
+        let doc = null;
+        try { doc = JSON.parse(JSON.stringify(this.openNoctua(source.key).editorWindow.NoctuaNotesEditor.getDocument())); } catch (_) {}
+        if (!doc) { try { doc = (await storage.load(source)).doc; } catch (error) { Zotero.logError(error); continue; } }
+        noctua.push({key:source.key, doc});
+      }
+      for (const id of parent.getNotes()) {
+        const note = Zotero.Items.get(id);
+        if (!note || note.deleted || !note.isNote()) continue;
+        if ((note.relatedItems || []).some(key => sources.has(key))) continue;
+        zotero.push({key:note.key, title:note.getNoteTitle(), html:note.getNote()});
+      }
+      return {canCreate:true, noctua, zotero};
+    },
+    // Applies an approved paper-chat proposal note by note. A note that changed since the assistant read it
+    // is skipped rather than overwritten; the rest still apply.
+    async applyPaperNotes(item, proposal) {
+      const parent = this.paperParent(item);
+      if (!parent) throw new Error("This paper has no parent item to keep notes in.");
+      const same = (a, b) => JSON.stringify({title:a.title, preamble:a.preamble, blocks:a.blocks}) === JSON.stringify({title:b.title, preamble:b.preamble, blocks:b.blocks});
+      let applied = 0;
+      const skipped = [];
+      for (const entry of proposal?.notes || []) {
+        const name = "“" + (entry.title || "Untitled") + "”";
+        try {
+          if (entry.type === "zotero") {
+            let note;
+            if (entry.key) {
+              note = Zotero.Items.getByLibraryAndKey(parent.libraryID, entry.key);
+              if (!note || note.deleted || !note.isNote()) { skipped.push(name + " no longer exists"); continue; }
+              if (note.getNote() !== entry.before) { skipped.push(name + " changed while the assistant was working"); continue; }
+            } else {
+              note = new Zotero.Item("note");
+              note.libraryID = parent.libraryID;
+              note.parentID = parent.id;
+            }
+            note.setNote(String(entry.after));
+            await note.saveTx();
+          } else if (entry.type === "noctua") {
+            const content = {title:entry.proposal.title, preamble:entry.proposal.preamble, blocks:entry.proposal.blocks};
+            if (entry.key) {
+              const open = this.openNoctua(entry.key);
+              if (open) {
+                if (!open.editorWindow.NoctuaNotesEditor.applyExternal(content, entry.base)) { skipped.push(name + " changed while the assistant was working"); continue; }
+              } else {
+                const source = Zotero.Items.getByLibraryAndKey(parent.libraryID, entry.key);
+                if (!source || source.deleted || !storage.isSource(source)) { skipped.push(name + " no longer exists"); continue; }
+                const {doc} = await storage.load(source);
+                if (!same(doc, entry.base)) { skipped.push(name + " changed while the assistant was working"); continue; }
+                await storage.save({id:doc.id, item:source, libraryID:source.libraryID, parentID:source.parentID}, {...doc, ...content}, doc.revision);
+              }
+            } else {
+              const id = uuid();
+              await storage.save({id, item:null, libraryID:parent.libraryID, parentID:parent.id, collectionID:null},
+                {...scope.NoctuaNotesModel.blank(id), ...content}, "");
+            }
+          } else continue;
+          applied++;
+        } catch (error) {
+          Zotero.logError(error);
+          skipped.push(name + ": " + (error.message || error));
+        }
+      }
+      this.unregisterPane?.refresh?.();
+      if (!applied && skipped.length) throw new Error("Nothing was applied. " + skipped.join("; ") + ".");
+      return `Applied to ${applied} note${applied === 1 ? "" : "s"}.` + (skipped.length ? " Skipped: " + skipped.join("; ") + "." : "");
+    },
     // What the paper assistant page needs from the plugin (it is a plain page inside Zotero's side pane).
     paperHost(item, owner) {
       const parent = item.isAttachment() && item.parentID ? Zotero.Items.get(item.parentID) : null;
@@ -123,8 +206,9 @@ async function startup({id, version, rootURI}) {
           skills: provider => this.agent.skills(provider),
           reset: () => this.agent.forget(sessionId),
           phone: {start: (onPhoto, options) => this.getPhone().start(onPhoto, options), stop: () => this.getPhone().stop()},
-          run: options => this.agent.run({...options, mode: "paper", sessionKey: sessionId, paper: () => this.paperContext(item), context: {}})
+          run: options => this.agent.run({...options, mode: "paper", sessionKey: sessionId, paper: () => this.paperContext(item), notes: () => this.paperNotes(item), context: {}})
         },
+        notes: {apply: proposal => this.applyPaperNotes(item, JSON.parse(JSON.stringify(proposal)))},
         openURL: url => { if (/^(https?:|mailto:)/i.test(url)) Zotero.launchURL(url); },
         onError: error => Zotero.logError(error)
       };

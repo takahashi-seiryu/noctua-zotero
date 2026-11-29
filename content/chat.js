@@ -5,6 +5,10 @@ var NoctuaChat = {
   KIND_LABEL: {modified: "Edited", added: "Added", removed: "Removed", title: "Title", preamble: "Preamble", moved: "Order"},
 
   summarize(change) {
+    // Paper chat proposals span several notes: name the note each change belongs to.
+    if (change.kind === "note-edited") return `Edited note “${change.note}”`;
+    if (change.kind === "note-added") return `New note “${change.note}”`;
+    if (change.note) return `“${change.note}”: ` + NoctuaChat.summarize({...change, note: ""});
     const n = change.index + 1;
     if (change.kind === "modified") return `Edited block ${n}`;
     if (change.kind === "added") return `Added block ${n}`;
@@ -43,10 +47,9 @@ var NoctuaChat = {
       if (current.messages.length > MAX_MESSAGES) current.messages.splice(0, current.messages.length - MAX_MESSAGES);
       persist();
     }
-    function bubble(kind, text, save = false) {
-      const node = document.createElement("div");
-      node.className = "chat-msg " + kind;
-      // Assistant replies are Markdown (bold, lists, code, math); everything else stays plain text.
+    // Assistant replies are Markdown (bold, lists, code, math); everything else stays plain text.
+    function fill(node, kind, text) {
+      node.replaceChildren();
       const markdown = kind === "assistant" && typeof NoctuaMarkdown !== "undefined";
       if (markdown) {
         try {
@@ -54,6 +57,11 @@ var NoctuaChat = {
           node.classList.add("md");
         } catch (error) { node.replaceChildren(); node.textContent = text; report?.(error); }
       } else node.textContent = text;
+    }
+    function bubble(kind, text, save = false) {
+      const node = document.createElement("div");
+      node.className = "chat-msg " + kind;
+      fill(node, kind, text);
       log.append(node);
       log.scrollTop = log.scrollHeight;
       if (save) record(kind, text);
@@ -549,10 +557,14 @@ var NoctuaChat = {
       accept.id = "chat-apply"; discard.id = "chat-discard";
       accept.className = "primary";
       accept.append(icon("check"), "Apply"); discard.append("Discard");
-      accept.addEventListener("click", () => {
+      // The note editor applies synchronously; the paper chat saves notes in Zotero and answers with a summary.
+      accept.addEventListener("click", async () => {
+        accept.disabled = discard.disabled = true;
         try {
-          if (apply(result.proposal, stamp)) { bubble("status", "Applied. Undo restores the previous version."); clearProposal(); }
-        } catch (error) { report(error); }
+          const outcome = await apply(result.proposal, stamp);
+          if (outcome) { bubble("status", typeof outcome === "string" ? outcome : "Applied. Undo restores the previous version."); clearProposal(); }
+        } catch (error) { bubble("error", error.message || String(error), true); report(error); }
+        finally { accept.disabled = discard.disabled = false; }
       });
       discard.addEventListener("click", () => { clearProposal(); bubble("status", "Discarded."); });
       row.append(accept, discard);
@@ -573,17 +585,39 @@ var NoctuaChat = {
       bubble("user", text + (files.length ? (text ? "\n" : "") + files.map(file => "📎 " + file.name).join("\n") : ""), true);
       const status = bubble("status", "Working…");
       const {doc, stamp} = snapshot();
+      // The reply streams into a live bubble above the status line; the finished reply replaces it.
+      let live = null, pending = "", frame = 0;
+      const paint = () => {
+        frame = 0;
+        const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+        if (!pending) { live?.remove(); live = null; return; }
+        if (!live) { live = document.createElement("div"); live.className = "chat-msg assistant streaming"; log.insertBefore(live, status); }
+        fill(live, "assistant", pending);
+        if (follow) log.scrollTop = log.scrollHeight;
+      };
+      const stream = text => {
+        pending = text;
+        if (!frame) frame = window.requestAnimationFrame ? window.requestAnimationFrame(paint) : setTimeout(paint, 30);
+      };
+      const stopStream = () => {
+        if (frame) { window.cancelAnimationFrame ? window.cancelAnimationFrame(frame) : clearTimeout(frame); frame = 0; }
+        live?.remove(); live = null;
+      };
       let job;
       try {
-        job = agent.run({provider, skills: invokedSkills(text), fast: provider === "codex" ? fastOn(provider) : null, model: savedChoice(provider).model, effort: savedChoice(provider).effort, message: text || "See the attached files.", attachments: files.map(({name, type, data}) => ({name, type, data})), doc, onProgress: value => { status.textContent = value; }});
+        job = agent.run({provider, skills: invokedSkills(text), fast: provider === "codex" ? fastOn(provider) : null, model: savedChoice(provider).model, effort: savedChoice(provider).effort, message: text || "See the attached files.", attachments: files.map(({name, type, data}) => ({name, type, data})), doc, onProgress: value => { status.textContent = value; }, onText: stream});
         setRunning(job);
         const result = await job.promise;
-        status.remove();
+        stopStream(); status.remove();
         bubble("assistant", result.reply, true);
+        for (const warning of result.proposal?.warnings || []) bubble("status", warning);
         if (result.proposal?.changes?.length) showProposal(result, stamp);
         else if (!embedded) bubble("status", "No changes to the note.");
       } catch (error) {
-        status.remove();
+        // Whatever had streamed before a stop stays visible (unsaved) so the user can still read it.
+        const partial = pending;
+        stopStream(); status.remove();
+        if (partial && error.code === "NOCTUA_CANCELLED") bubble("assistant", partial);
         if (error.code === "NOCTUA_CANCELLED") bubble("status", "Stopped.");
         else { bubble("error", error.message || String(error), true); report(error); }
       } finally { setRunning(null); input.focus(); }
@@ -608,9 +642,26 @@ var NoctuaChat = {
       if (running) running.cancel(); else submit();
     });
     input.addEventListener("input", grow);
+    // Gecko on macOS can deliver a plain Enter keydown (isComposing false) while a Korean
+    // syllable is still being composed; the IME commits that syllable after the keydown, so
+    // sending right away clears the box and the last character reappears. Track composition
+    // ourselves and send once it has ended.
+    let composing = false, enterAfterComposition = false;
+    const enter = () => { if (slash.box) pickSlash(slash.active); else if (!running) submit(); };
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => {
+      composing = false;
+      if (enterAfterComposition) { enterAfterComposition = false; setTimeout(enter, 0); }
+    });
     input.addEventListener("keydown", event => {
+      // Enter confirms IME composition (e.g. Japanese candidates); only a plain Enter sends.
+      if (event.key === "Enter" && !event.shiftKey && composing && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault(); enterAfterComposition = true;
+        // Fallback in case the IME never reports the end of the composition.
+        setTimeout(() => { if (enterAfterComposition) { enterAfterComposition = composing = false; enter(); } }, 150);
+        return;
+      }
       if (slashKey(event)) return;
-      // Enter confirms IME composition (e.g. Korean); only a plain Enter sends.
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!running) submit(); }
     });
     select.addEventListener("change", () => { store.set("agent.provider", select.value); renderProviders(); });

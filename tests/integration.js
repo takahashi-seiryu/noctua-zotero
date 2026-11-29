@@ -315,11 +315,20 @@ if len(sys.argv)>2 and sys.argv[1]=="debug":
       {"slug":"cx-fast","display_name":"CX Fast","visibility":"list","priority":1,"default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"ultra"}],"service_tiers":[{"id":"priority","name":"Fast","description":"2x speed"}]},
       {"slug":"cx-slow","display_name":"CX Slow","visibility":"list","priority":2,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"medium"}],"service_tiers":[]}]}))
     sys.exit(0)
-sys.stdin.read()
+import time
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"noctua-fake-codex-args.json"),"w").write(json.dumps(sys.argv))
-print(json.dumps({"type":"thread.started","thread_id":"t1"}))
-print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"CODEX-OK"}}))
-print(json.dumps({"type":"turn.completed"}))
+def out(m): print(json.dumps(m),flush=True)
+for line in sys.stdin:
+    m=json.loads(line)
+    if m.get("id")==1: out({"id":1,"result":{}})
+    elif m.get("id")==2: out({"id":2,"result":{"thread":{"id":"t1"}}})
+    elif m.get("id")==3:
+        out({"method":"item/started","params":{"item":{"type":"agentMessage","id":"a","phase":"final_answer"}}})
+        out({"method":"item/agentMessage/delta","params":{"itemId":"a","delta":"CODEX-"}})
+        time.sleep(1.5)
+        out({"method":"item/agentMessage/delta","params":{"itemId":"a","delta":"OK"}})
+        out({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"a","phase":"final_answer","text":"CODEX-OK"}}})
+        out({"method":"turn/completed","params":{"turn":{"status":"completed"}}})
 `);
         await IOUtils.setPermissions(fakeCodex,0o755);
         Zotero.Prefs.set("extensions.noctua-notes.agent.codexPath",fakeCodex,true);
@@ -348,9 +357,15 @@ print(json.dumps({"type":"turn.completed"}))
         assert(win.getComputedStyle(bolt).color!==win.getComputedStyle(d.getElementById("chat-attach")).color,"The icon colour should show that Fast mode is on");
         d.getElementById("chat-input").value="hello codex";
         d.getElementById("chat-form").dispatchEvent(new win.Event("submit",{bubbles:true,cancelable:true}));
+        // The reply streams into a live bubble before the turn ends, then the finished reply replaces it.
+        assert(await wait(()=>d.querySelector(".chat-msg.assistant.streaming")?.textContent.includes("CODEX-")),"The Codex reply did not stream: "+d.getElementById("chat-log").textContent);
+        assert(!d.getElementById("chat-log").textContent.includes("CODEX-OK"),"The streamed text should arrive before the full reply");
         assert(await wait(()=>d.getElementById("chat-log").textContent.includes("CODEX-OK")),"Codex did not answer: "+d.getElementById("chat-log").textContent);
+        assert(await wait(()=>!d.querySelector(".chat-msg.streaming")),"The live bubble should be replaced by the finished reply");
+        assert(d.getElementById("chat-log").textContent.split("CODEX-OK").length===2,"The reply should appear once");
+        result.passed.push("Codex replies stream into the chat");
         {const args=JSON.parse(await IOUtils.readUTF8(PathUtils.join(PathUtils.tempDir,"noctua-fake-codex-args.json")));
-          assert(args.includes('service_tier="priority"')&&args[args.indexOf("-m")+1]==="cx-fast","Codex did not receive Fast mode and the chosen model: "+JSON.stringify(args));}
+          assert(args[1]==="app-server"&&args.includes('service_tier="priority"')&&args.includes('model="cx-fast"'),"Codex did not receive Fast mode and the chosen model: "+JSON.stringify(args));}
         bolt.click();assert(await wait(()=>bolt.getAttribute("aria-pressed")==="false"),"Clicking again should turn Fast mode off");
         Zotero.NoctuaNotes.uiState.set("ui.agent.model.codex","");Zotero.NoctuaNotes.uiState.set("ui.agent.fast.codex","0");
         await IOUtils.remove(fakeCodex,{ignoreAbsent:true});
@@ -423,6 +438,16 @@ print(json.dumps({"type":"turn.completed"}))
         assert(await wait(()=>!d.getElementById("chat-model-pop").hidden),"Choosing /model should open the model picker");
         assert(input.value==="","The command text should be removed from the message: "+JSON.stringify(input.value));
         assert(!d.querySelector(".slash-pop"),"The list should close after choosing");
+        d.getElementById("chat-model").click();await wait(()=>d.getElementById("chat-model-pop").hidden);
+        // Gecko can send a plain Enter before the IME commits the last syllable; wait for compositionend.
+        input.value="/mo";input.setSelectionRange(3,3);input.dispatchEvent(new win.Event("input",{bubbles:true}));
+        assert(await wait(()=>d.querySelector(".slash-pop .slash-row")),"Typing / should list commands again");
+        input.dispatchEvent(new win.CompositionEvent("compositionstart",{bubbles:true}));
+        input.dispatchEvent(new win.KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+        assert(d.getElementById("chat-model-pop").hidden,"Enter during composition should wait for the IME to commit");
+        input.dispatchEvent(new win.CompositionEvent("compositionend",{bubbles:true,data:"o"}));
+        assert(await wait(()=>!d.getElementById("chat-model-pop").hidden),"Enter should act once the composition ends");
+        assert(input.value==="","The committed text should not remain: "+JSON.stringify(input.value));
         d.getElementById("chat-model").click();await wait(()=>d.getElementById("chat-model-pop").hidden);
         input.value="$";input.setSelectionRange(1,1);input.dispatchEvent(new win.Event("input",{bubbles:true}));
         await new Promise(r=>setTimeout(r,400));
@@ -631,15 +656,62 @@ print(json.dumps({"type":"result","subtype":"success","result":"PAPER-OK tools="
       cd.getElementById("chat-form").dispatchEvent(new chatWin.Event("submit",{bubbles:true,cancelable:true}));
       assert(await waitFor(()=>cd.getElementById("chat-log").textContent.includes("PAPER-OK")),"No answer from the paper assistant: "+cd.getElementById("chat-log").textContent);
       const answer=cd.getElementById("chat-log").textContent;
-      assert(answer.includes("tools=Read,Glob,Grep")&&answer.includes("page2=True")&&answer.includes("claim=True")&&answer.includes("note=False"),"The assistant did not get the paper read-only: "+answer);
-      assert(!cd.getElementById("chat-proposal")||cd.getElementById("chat-proposal").hidden,"A paper chat must not offer note edits");
+      // A paper with a parent item: the assistant may edit its notes, but a plain question proposes nothing.
+      assert(answer.includes("tools=Read,Edit,Write,Glob,Grep")&&answer.includes("page2=True")&&answer.includes("claim=True")&&answer.includes("note=False"),"The assistant did not get the paper: "+answer);
+      assert(!cd.getElementById("chat-proposal")||cd.getElementById("chat-proposal").hidden,"A question must not produce a note proposal");
       // Replies are Markdown: bold, lists, code and KaTeX math render instead of showing raw markers.
       {const reply=[...cd.querySelectorAll(".chat-msg.assistant")].pop();
         assert(reply.classList.contains("md")&&reply.querySelector("strong")?.textContent==="Key claim"&&reply.querySelectorAll("li").length===2&&reply.querySelector("li code")?.textContent==="paper.txt"&&reply.querySelector(".md-math .katex"),"The reply's Markdown did not render: "+reply.innerHTML.slice(0,400));
         assert(!/\*\*|`/.test(reply.textContent),"Raw Markdown markers are still visible: "+reply.textContent);}
+      result.passed.push("The paper assistant reads the PDF text and answers in the side-pane chat page");
+      // The paper chat reads and edits the paper's Noctua notes and Zotero notes, and creates new ones of each kind.
+      {const memo=new Zotero.Item("note");memo.parentID=paper.id;memo.setNote('<div data-schema-version="9"><p>Zotero memo</p></div>');await memo.saveTx();
+        const before=await Zotero.NoctuaNotes.paperNotes(attachment);
+        assert(before.canCreate&&before.zotero.some(n=>n.key===memo.key)&&before.noctua.length>0,"The paper's notes were not collected: "+JSON.stringify({z:before.zotero.length,n:before.noctua.length}));
+        const target=before.noctua[0].key;
+        const notesFake=PathUtils.join(PathUtils.tempDir,"noctua-fake-notes-"+Date.now()+".py");
+        await IOUtils.writeUTF8(notesFake,`#!/usr/bin/python3
+import sys,json,os
+req=sys.stdin.read()
+z="notes/zotero-${memo.key}.html"
+saw=os.path.exists(z) and "Zotero memo" in open(z).read() and os.path.exists("notes/noctua-${target}/note.tex")
+if saw:
+  html=open(z).read()
+  open(z,"w").write(html.replace("Zotero memo","Zotero memo EDITED"))
+  t="notes/noctua-${target}/note.tex"
+  open(t,"a").write("%%% block new text\\nAdded by paper chat\\n")
+  open("notes/new-chat.html","w").write("<p>New Zotero memo from chat</p>")
+  os.makedirs("notes/new-chat-note",exist_ok=True)
+  open("notes/new-chat-note/note.tex","w").write("New Noctua note from chat")
+  open("notes/new-chat-note/title.txt","w").write("Chat summary")
+print(json.dumps({"type":"result","subtype":"success","result":"NOTES-OK saw="+str(saw)+" prompt="+str("notes/zotero-${memo.key}.html (Zotero note)" in req),"session_id":"p2"}))
+`);
+        await IOUtils.setPermissions(notesFake,0o755);
+        Zotero.Prefs.set("extensions.noctua-notes.agent.claudePath",notesFake,true);
+        const zoteroCount=paper.getNotes().length,sourceCount=paper.getAttachments().filter(id=>storage.isSource(Zotero.Items.get(id))).length;
+        cd.getElementById("chat-input").value="Update my notes";
+        cd.getElementById("chat-form").dispatchEvent(new chatWin.Event("submit",{bubbles:true,cancelable:true}));
+        assert(await waitFor(()=>cd.getElementById("chat-log").textContent.includes("NOTES-OK")),"No answer from the notes request: "+cd.getElementById("chat-log").textContent);
+        assert(cd.getElementById("chat-log").textContent.includes("NOTES-OK saw=True prompt=True"),"The assistant did not see the paper's notes: "+cd.getElementById("chat-log").textContent);
+        assert(await waitFor(()=>!cd.getElementById("chat-proposal").hidden&&cd.getElementById("chat-apply")),"The notes proposal was not shown");
+        const summary=cd.getElementById("chat-proposal").textContent;
+        assert(summary.includes("Proposed changes (4)")&&summary.includes("Edited note")&&summary.includes("New note “Chat summary”"),"The proposal does not list the note changes: "+summary);
+        assert(!memo.getNote().includes("EDITED"),"Nothing may change before Apply");
+        cd.getElementById("chat-apply").click();
+        assert(await waitFor(()=>cd.getElementById("chat-log").textContent.includes("Applied to 4 notes")),"The proposal was not applied: "+cd.getElementById("chat-log").textContent);
+        assert(memo.getNote().includes("Zotero memo EDITED"),"The Zotero note was not updated: "+memo.getNote());
+        assert(paper.getNotes().length===zoteroCount+1&&paper.getNotes().map(id=>Zotero.Items.get(id)).some(n=>n.getNote().includes("New Zotero memo from chat")),"A new Zotero child note was not created");
+        const sources=paper.getAttachments().map(id=>Zotero.Items.get(id)).filter(item=>storage.isSource(item));
+        assert(sources.length===sourceCount+1,"A new Noctua note was not created");
+        const created=sources.find(item=>item.getField("title")==="Chat summary");
+        assert(created&&(await storage.load(created)).doc.blocks.some(b=>b.src==="New Noctua note from chat"),"The new Noctua note has the wrong content");
+        const open=Zotero.NoctuaNotes.openNoctua(target);
+        const edited=open?open.editorWindow.NoctuaNotesEditor.getDocument():(await storage.load(Zotero.Items.getByLibraryAndKey(paper.libraryID,target))).doc;
+        assert(edited.blocks.some(b=>b.src==="Added by paper chat"),"The existing Noctua note was not edited"+(open?" (open editor)":""));
+        Zotero.Prefs.clear("extensions.noctua-notes.agent.claudePath",true);await IOUtils.remove(notesFake,{ignoreAbsent:true});
+        result.passed.push("The paper chat edits the paper's Noctua and Zotero notes and creates new ones after Apply"+(open?" (through the open editor)":""));}
       frame.remove();
       Zotero.Prefs.clear("extensions.noctua-notes.agent.claudePath",true);await IOUtils.remove(fake,{ignoreAbsent:true});
-      result.passed.push("The paper assistant reads the PDF text through read-only tools and answers in the side-pane chat page");
       // A note under a paper with a PDF: the note assistant reads the paper too.
       {const noteFake=PathUtils.join(PathUtils.tempDir,"noctua-fake-notepaper-"+Date.now()+".py");
         await IOUtils.writeUTF8(noteFake,`#!/usr/bin/python3
