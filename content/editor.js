@@ -164,6 +164,7 @@ window.startNoctuaNotes = function (host) {
   let doc = structuredClone(host.doc);
   let baseRevision = doc.revision;
   let dirty = !!host.imported, generation = 0, saving = null, timer, draftTimer, conflict = false, closing = false;
+  let remoteBusy = false, reloading = false, pendingMedia = 0, recoveryPending = !!host.draft;
   const pads = new Map();
   let reading = false;
   let focusBlock = null, editing = null, historyGroup = null, historyTime = 0;
@@ -223,6 +224,7 @@ window.startNoctuaNotes = function (host) {
     if (!conflict) timer=setTimeout(() => save().catch(report),1200);
   }
   async function save() {
+    if (remoteBusy) throw Object.assign(new Error("A remote save is in progress."), {code:"EDITOR_BUSY"});
     pads.forEach(p => p.finish());
     clearTimeout(timer); clearTimeout(draftTimer);
     if (saving) { await saving; if (!dirty) return; }
@@ -505,6 +507,9 @@ window.startNoctuaNotes = function (host) {
   }
   let imageIndex=null;
   async function addImages(files,index=doc.blocks.length) {
+    if(remoteBusy)throw Object.assign(new Error("A remote save is in progress."),{code:"EDITOR_BUSY"});
+    pendingMedia++;
+    try {
     for(const file of files) {
       if(!/^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(file.type)) throw new Error("Choose a PNG, JPEG, WebP, GIF or SVG image.");
       if(file.size>8*1024*1024) throw new Error("Each image must be 8 MB or smaller in this prototype.");
@@ -513,16 +518,21 @@ window.startNoctuaNotes = function (host) {
       });
       insert("image",data,index++);
     }
+    } finally {pendingMedia--;}
   }
   async function reload() {
+    if(remoteBusy || reloading)throw Object.assign(new Error("A note operation is in progress."),{code:"EDITOR_BUSY"});
     if(!session.item){message("This note has not been saved yet. Make an edit to save automatically.");return;}
     if(dirty&&!window.confirm("Reload the saved version? Export your local draft first if you want to keep both versions."))return;
+    reloading=true;
+    try {
     clearTimeout(timer);clearTimeout(draftTimer);
     if(saving)await saving;
     const result=await storage.load(session.item);
     doc=clone(result.doc);baseRevision=doc.revision;dirty=false;conflict=false;
     editing=null;resetHistory();
     render();message("");status("Loaded saved source");
+    } finally {reloading=false;}
   }
   $("parent-title").textContent=host.parentTitle;
   if(host.split?.openParent && session.parentID) {
@@ -655,6 +665,7 @@ window.startNoctuaNotes = function (host) {
     const bar=document.createElement("div");bar.className="draft-actions";
     const recover=document.createElement("button");recover.textContent="Recover draft";
     recover.addEventListener("click",()=>{
+      recoveryPending=false;
       doc=clone(host.draft.doc);baseRevision=host.draft.baseRevision;
       conflict=baseRevision!==host.doc.revision;resetHistory();render();change();
       message(conflict ? "The saved source changed after this draft. Export your draft and merge it manually." : "Recovered draft; saving…",conflict);
@@ -663,6 +674,7 @@ window.startNoctuaNotes = function (host) {
     bar.append(recover);$("message").after(bar);
   }
   function applyProposal(proposal, stamp) {
+    if(remoteBusy)return false;
     if(reading){message("Switch to editing mode to apply the assistant's proposal.");return false;}
     if(stamp!==contentSnapshot() && !window.confirm("The note changed while the assistant was working. Apply its proposal anyway? Undo restores your current version."))return false;
     pads.forEach(p=>p.finish());
@@ -709,5 +721,27 @@ window.startNoctuaNotes = function (host) {
     $("title").focus();
   }
   // A narrow, explicit surface for the isolated Zotero integration tests.
-  window.NoctuaNotesEditor={getDocument:()=>clone(doc),save,reload,exportSource,takeCloseSnapshot};
+  function remoteState() {
+    return {doc:clone(doc),dirty:dirty || conflict || recoveryPending,
+      busy:!!saving || remoteBusy || reloading || pendingMedia>0 || editing!==null || closing};
+  }
+  async function applyRemote(input, expectedRevision) {
+    // Finish strokes before checking dirty. No await occurs before the input lock.
+    pads.forEach(p=>p.finish());
+    if (remoteState().dirty || remoteState().busy) throw Object.assign(new Error("Resolve pending editor changes before remote editing."),{code:"EDITOR_BUSY"});
+    model.assertRevision(doc,expectedRevision);
+    const next = model.validate(input);
+    clearTimeout(timer);clearTimeout(draftTimer);
+    const wasInert=document.body.inert;
+    remoteBusy=true;document.body.inert=true;
+    try {
+      const result=await storage.save(session,next,expectedRevision);
+      doc=clone(result.doc);baseRevision=doc.revision;dirty=false;conflict=false;
+      editing=null;resetHistory();render();
+      document.title="Noctua Notes — "+doc.title;host.onTitle?.(doc.title);host.onSaved?.(result);
+      message("");status("Saved");
+      return result;
+    } finally {remoteBusy=false;document.body.inert=wasInert;}
+  }
+  window.NoctuaNotesEditor={getDocument:()=>clone(doc),save,reload,exportSource,takeCloseSnapshot,remoteState,applyRemote};
 };

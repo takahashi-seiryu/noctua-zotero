@@ -75,6 +75,7 @@ async function bootstrapFixture(cleanup=async()=>({trashed:0,detached:0,skipped:
       if(uri.endsWith("agent.js"))target.NoctuaAgent={create:()=>({cleanup:async()=>{},providers:async()=>[],run(){},forget(){}})};
       if(uri.endsWith("settings.js"))target.NoctuaNotesSettings={create:async()=>({appearance:{},destroy(){}})};
       if(uri.endsWith("storage.js"))target.NoctuaNotesStorage=function(){return storage;};
+      if(uri.endsWith("mcp-bridge.js"))target.NoctuaMCPBridge={create:()=>({start:async()=>{}})};
       if(uri.endsWith("activation.js"))target.NoctuaNotesActivation={installNotes:()=>()=>{}};
       if(uri.endsWith("pane.js"))target.NoctuaNotesPane={register:()=>()=>{}};
     }}},
