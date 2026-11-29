@@ -46,9 +46,13 @@ test("claude and codex command lines restrict tools, resume sessions and read th
   assert.deepEqual(first.slice(first.indexOf("--tools"),first.indexOf("--tools")+2),["--tools","Read,Edit,Write,Glob,Grep"]);
   assert.ok(first.includes("--setting-sources")&&first.includes("--strict-mcp-config"));assert.ok(!first.includes("Bash"));
   assert.deepEqual(again.slice(-4),["--model","opus","--resume","s1"]);
-  const cx=agent.commandLine("codex"),cr=agent.commandLine("codex",{sessionId:"abc"});
-  assert.equal(cx.at(-1),"-");assert.ok(cx.join(" ").includes('sandbox_mode="workspace-write"'));
-  assert.deepEqual(cr.slice(0,2),["exec","resume"]);assert.deepEqual(cr.slice(-2),["abc","-"]);
+  assert.ok(first.includes("--include-partial-messages"),"Claude should stream partial messages");
+  const cx=agent.commandLine("codex");
+  assert.equal(cx[0],"app-server");assert.ok(cx.join(" ").includes('sandbox_mode="workspace-write"')&&cx.join(" ").includes('approval_policy="never"'));
+  const open=agent.codexOpen({cwd:"/w",readOnly:true}),resume=agent.codexOpen({cwd:"/w",sessionId:"abc"});
+  assert.deepEqual(open.map(m=>m.method),["initialize","initialized","thread/start"]);
+  assert.deepEqual(open[2].params,{cwd:"/w",sandbox:"read-only",approvalPolicy:"never"});
+  assert.equal(resume[2].method,"thread/resume");assert.equal(resume[2].params.threadId,"abc");assert.equal(resume[2].params.sandbox,"workspace-write");
   assert.throws(()=>agent.commandLine("bash"),/Unknown assistant/);
 });
 test("event parsers read replies, sessions, progress and failures for both CLIs",()=>{
@@ -58,13 +62,37 @@ test("event parsers read replies, sessions, progress and failures for both CLIs"
   agent.parseEvent("claude",JSON.stringify({type:"result",subtype:"success",result:"final"}),c);
   assert.deepEqual([c.sessionId,c.reply,c.done],["s","final",true]);
   const bad={};agent.parseEvent("claude",JSON.stringify({type:"result",subtype:"error_max_turns",is_error:true,result:"boom"}),bad);assert.equal(bad.error,"boom");
-  const x={};
-  agent.parseEvent("codex",JSON.stringify({type:"thread.started",thread_id:"th"}),x);
-  assert.equal(agent.parseEvent("codex",JSON.stringify({type:"item.started",item:{type:"file_change"}}),x),"Editing the note…");
-  agent.parseEvent("codex",JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"done"}}),x);
-  agent.parseEvent("codex",JSON.stringify({type:"turn.completed"}),x);
-  assert.deepEqual([x.sessionId,x.reply,x.done],["th","done",true]);
-  const f={};agent.parseEvent("codex",JSON.stringify({type:"turn.failed",error:{message:"nope"}}),f);assert.equal(f.error,"nope");
+  // Claude's partial messages build up the live text; a tool call clears a preamble.
+  const s={},se=e=>agent.parseEvent("claude",JSON.stringify({type:"stream_event",event:e}),s);
+  se({type:"message_start"});se({type:"content_block_delta",delta:{type:"text_delta",text:"Let me "}});se({type:"content_block_delta",delta:{type:"text_delta",text:"look."}});
+  assert.equal(s.text,"Let me look.");
+  se({type:"content_block_delta",delta:{type:"thinking_delta",thinking:"hmm"}});assert.equal(s.text,"Let me look.");
+  assert.equal(agent.parseEvent("claude",JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"Read"}]}}),{...s,reading:true}),"Reading the paper…");
+  agent.parseEvent("claude",JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"Grep"}]}}),s);assert.equal(s.text,"");
+  se({type:"message_start"});se({type:"content_block_delta",delta:{type:"text_delta",text:"Answer"}});assert.equal(s.text,"Answer");
+  // Codex app-server: the thread reply starts the turn, deltas stream, commentary is status and the final answer is the reply.
+  const x={prompt:"PROMPT",outbox:[]},cx=m=>agent.parseEvent("codex",JSON.stringify(m),x);
+  cx({id:1,result:{}});cx({id:2,result:{thread:{id:"th"}}});
+  assert.equal(x.sessionId,"th");assert.equal(x.outbox[0].method,"turn/start");
+  assert.deepEqual(x.outbox[0].params.input,[{type:"text",text:"PROMPT",text_elements:[]}]);
+  cx({method:"item/started",params:{item:{type:"agentMessage",id:"m1",phase:"commentary"}}});
+  cx({method:"item/agentMessage/delta",params:{itemId:"m1",delta:"I'll read it."}});assert.equal(x.text||"","");
+  assert.equal(cx({method:"item/completed",params:{item:{type:"agentMessage",id:"m1",phase:"commentary",text:"I'll read it."}}}),"I'll read it.");
+  assert.equal(cx({method:"item/started",params:{item:{type:"commandExecution"}}}),"Reading the note…");
+  assert.equal(cx({method:"item/started",params:{item:{type:"fileChange"}}}),"Editing the note…");
+  cx({method:"item/started",params:{item:{type:"agentMessage",id:"m2",phase:"final_answer"}}});
+  cx({method:"item/agentMessage/delta",params:{itemId:"m2",delta:"do"}});cx({method:"item/agentMessage/delta",params:{itemId:"m2",delta:"ne"}});
+  assert.equal(x.text,"done");
+  cx({method:"item/completed",params:{item:{type:"agentMessage",id:"m2",phase:"final_answer",text:"done"}}});
+  cx({method:"turn/completed",params:{turn:{status:"completed"}}});
+  assert.deepEqual([x.sessionId,x.reply,x.done],["th","done",true]);assert.equal(x.error,undefined);
+  // A server request is refused instead of left hanging; failures and RPC errors are reported.
+  cx({id:"r1",method:"item/commandExecution/requestApproval",params:{}});assert.equal(x.outbox.at(-1).id,"r1");assert.ok(x.outbox.at(-1).error);
+  const f={};agent.parseEvent("codex",JSON.stringify({method:"turn/completed",params:{turn:{status:"failed",error:{message:"nope"}}}}),f);assert.equal(f.error,"nope");assert.equal(f.done,true);
+  const r={};agent.parseEvent("codex",JSON.stringify({id:2,error:{message:"no thread"}}),r);assert.equal(r.error,"no thread");
+  const w={};agent.parseEvent("codex",JSON.stringify({method:"error",params:{willRetry:true,error:{message:"retrying"}}}),w);assert.equal(w.error,undefined);
+  const only={};agent.parseEvent("codex",JSON.stringify({method:"item/completed",params:{item:{type:"agentMessage",phase:"commentary",text:"Only this."}}}),only);
+  agent.parseEvent("codex",JSON.stringify({method:"turn/completed",params:{turn:{status:"completed"}}}),only);assert.equal(only.reply,"Only this.");
   assert.equal(agent.parseEvent("codex","not json",{}),null);
 });
 // A Subprocess/IOUtils/PathUtils shim over node so the real runtime runs against a fake CLI.
@@ -118,6 +146,42 @@ test("the runtime reports missing CLIs, sign-in errors and cancellation",async()
   await assert.rejects(job.promise,{code:"NOCTUA_CANCELLED"});
 });
 
+test("the runtime streams the reply as it is written for both CLIs",async()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"noctua-agent-test-"));
+  const claude=fakeCli(tmp,`
+    const ev=e=>console.log(JSON.stringify({type:"stream_event",event:e}));
+    ev({type:"message_start"});ev({type:"content_block_delta",delta:{type:"text_delta",text:"Hel"}});ev({type:"content_block_delta",delta:{type:"text_delta",text:"lo"}});
+    console.log(JSON.stringify({type:"result",subtype:"success",result:"Hello",session_id:"s"}));`);
+  // A fake app-server: answers the handshake, records what it was sent and streams a final answer.
+  const codex=path.join(tmp,"fake-codex");
+  fs.writeFileSync(codex,`#!/usr/bin/env node
+const fs=require("fs"),rl=require("readline").createInterface({input:process.stdin});const out=m=>console.log(JSON.stringify(m));const seen=[];
+rl.on("line",l=>{const m=JSON.parse(l);seen.push(m);fs.writeFileSync(${JSON.stringify(path.join(tmp,"codex-seen.json"))},JSON.stringify({argv:process.argv.slice(2),seen}));
+  if(m.id===1)out({id:1,result:{}});
+  if(m.id===2)out({id:2,result:{thread:{id:m.params.threadId||"th-1"}}});
+  if(m.id===3){const ok=m.params.input[0].text.includes("reading assistant");
+    out({method:"item/started",params:{item:{type:"agentMessage",id:"a",phase:"final_answer"}}});
+    out({method:"item/agentMessage/delta",params:{itemId:"a",delta:"Str"}});out({method:"item/agentMessage/delta",params:{itemId:"a",delta:"eamed"}});
+    out({method:"item/completed",params:{item:{type:"agentMessage",id:"a",phase:"final_answer",text:"Streamed "+ok}}});
+    out({method:"turn/completed",params:{turn:{status:"completed"}}});}});
+rl.on("close",()=>process.exit(0));
+`,{mode:0o755});
+  const rt=agent.create({...shims(tmp),Zotero:{Prefs:{get:key=>key.endsWith("agent.claudePath")?claude:key.endsWith("agent.codexPath")?codex:""}},tempBase:tmp,home:tmp,env:{PATH:process.env.PATH},makeId});
+  const texts=[];
+  const a=await rt.run({provider:"claude",sessionKey:"st",message:"hi",mode:"paper",paper:{text:"x"},onText:t=>texts.push(t)}).promise;
+  assert.equal(a.reply,"Hello");assert.deepEqual(texts,["Hel","Hello"]);
+  const ctexts=[];
+  const b=await rt.run({provider:"codex",sessionKey:"st",message:"hi",mode:"paper",paper:{text:"x"},onText:t=>ctexts.push(t)}).promise;
+  assert.equal(b.reply,"Streamed true");assert.deepEqual(ctexts,["Str","Streamed"]);
+  let log=JSON.parse(fs.readFileSync(path.join(tmp,"codex-seen.json"),"utf8"));
+  assert.equal(log.argv[0],"app-server");assert.ok(log.argv.includes('sandbox_mode="read-only"'));
+  assert.deepEqual(log.seen.map(m=>m.method),["initialize","initialized","thread/start","turn/start"]);
+  await rt.run({provider:"codex",sessionKey:"st",message:"again",mode:"paper",paper:{text:"x"}}).promise;
+  log=JSON.parse(fs.readFileSync(path.join(tmp,"codex-seen.json"),"utf8"));
+  assert.equal(log.seen[2].method,"thread/resume");assert.equal(log.seen[2].params.threadId,"th-1");assert.equal(log.seen[3].params.threadId,"th-1");
+  await rt.cleanup("st");
+});
+
 test("attachments get safe unique names, enforce limits and are written beside the note",async()=>{
   const b64=Buffer.from("hello").toString("base64");
   const names=agent.attachmentNames([{name:"../../etc/passwd",data:b64},{name:"a b.png",type:"image/png",data:b64},{name:"a b.png",data:b64},{name:".hidden",data:b64}]);
@@ -142,7 +206,7 @@ test("model and reasoning choices reach each CLI as safe tokens only",()=>{
   assert.deepEqual(c.slice(c.indexOf("--effort"),c.indexOf("--effort")+4),["--effort","xhigh","--model","fable"]);
   assert.deepEqual(c.slice(-2),["--resume","s1"]);
   const x=agent.commandLine("codex",{model:"gpt-6-astra",effort:"high"});
-  assert.ok(x.join(" ").includes('model_reasoning_effort="high"'));assert.deepEqual(x.slice(x.indexOf("-m"),x.indexOf("-m")+2),["-m","gpt-6-astra"]);
+  assert.ok(x.join(" ").includes('model_reasoning_effort="high"'));assert.ok(x.includes('model="gpt-6-astra"'));
   assert.ok(!agent.commandLine("claude",{model:"x; rm -rf /",effort:"extreme"}).some(a=>a.includes("rm -rf")||a==="extreme"));
   assert.ok(!agent.commandLine("codex",{model:"$(evil)",effort:"\" ; \""}).join(" ").includes("evil"));
   assert.ok(!agent.commandLine("claude").includes("--effort"));

@@ -315,11 +315,20 @@ if len(sys.argv)>2 and sys.argv[1]=="debug":
       {"slug":"cx-fast","display_name":"CX Fast","visibility":"list","priority":1,"default_reasoning_level":"low","supported_reasoning_levels":[{"effort":"low"},{"effort":"high"},{"effort":"ultra"}],"service_tiers":[{"id":"priority","name":"Fast","description":"2x speed"}]},
       {"slug":"cx-slow","display_name":"CX Slow","visibility":"list","priority":2,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"medium"}],"service_tiers":[]}]}))
     sys.exit(0)
-sys.stdin.read()
+import time
 open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"noctua-fake-codex-args.json"),"w").write(json.dumps(sys.argv))
-print(json.dumps({"type":"thread.started","thread_id":"t1"}))
-print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"CODEX-OK"}}))
-print(json.dumps({"type":"turn.completed"}))
+def out(m): print(json.dumps(m),flush=True)
+for line in sys.stdin:
+    m=json.loads(line)
+    if m.get("id")==1: out({"id":1,"result":{}})
+    elif m.get("id")==2: out({"id":2,"result":{"thread":{"id":"t1"}}})
+    elif m.get("id")==3:
+        out({"method":"item/started","params":{"item":{"type":"agentMessage","id":"a","phase":"final_answer"}}})
+        out({"method":"item/agentMessage/delta","params":{"itemId":"a","delta":"CODEX-"}})
+        time.sleep(1.5)
+        out({"method":"item/agentMessage/delta","params":{"itemId":"a","delta":"OK"}})
+        out({"method":"item/completed","params":{"item":{"type":"agentMessage","id":"a","phase":"final_answer","text":"CODEX-OK"}}})
+        out({"method":"turn/completed","params":{"turn":{"status":"completed"}}})
 `);
         await IOUtils.setPermissions(fakeCodex,0o755);
         Zotero.Prefs.set("extensions.noctua-notes.agent.codexPath",fakeCodex,true);
@@ -348,9 +357,15 @@ print(json.dumps({"type":"turn.completed"}))
         assert(win.getComputedStyle(bolt).color!==win.getComputedStyle(d.getElementById("chat-attach")).color,"The icon colour should show that Fast mode is on");
         d.getElementById("chat-input").value="hello codex";
         d.getElementById("chat-form").dispatchEvent(new win.Event("submit",{bubbles:true,cancelable:true}));
+        // The reply streams into a live bubble before the turn ends, then the finished reply replaces it.
+        assert(await wait(()=>d.querySelector(".chat-msg.assistant.streaming")?.textContent.includes("CODEX-")),"The Codex reply did not stream: "+d.getElementById("chat-log").textContent);
+        assert(!d.getElementById("chat-log").textContent.includes("CODEX-OK"),"The streamed text should arrive before the full reply");
         assert(await wait(()=>d.getElementById("chat-log").textContent.includes("CODEX-OK")),"Codex did not answer: "+d.getElementById("chat-log").textContent);
+        assert(await wait(()=>!d.querySelector(".chat-msg.streaming")),"The live bubble should be replaced by the finished reply");
+        assert(d.getElementById("chat-log").textContent.split("CODEX-OK").length===2,"The reply should appear once");
+        result.passed.push("Codex replies stream into the chat");
         {const args=JSON.parse(await IOUtils.readUTF8(PathUtils.join(PathUtils.tempDir,"noctua-fake-codex-args.json")));
-          assert(args.includes('service_tier="priority"')&&args[args.indexOf("-m")+1]==="cx-fast","Codex did not receive Fast mode and the chosen model: "+JSON.stringify(args));}
+          assert(args[1]==="app-server"&&args.includes('service_tier="priority"')&&args.includes('model="cx-fast"'),"Codex did not receive Fast mode and the chosen model: "+JSON.stringify(args));}
         bolt.click();assert(await wait(()=>bolt.getAttribute("aria-pressed")==="false"),"Clicking again should turn Fast mode off");
         Zotero.NoctuaNotes.uiState.set("ui.agent.model.codex","");Zotero.NoctuaNotes.uiState.set("ui.agent.fast.codex","0");
         await IOUtils.remove(fakeCodex,{ignoreAbsent:true});

@@ -43,10 +43,9 @@ var NoctuaChat = {
       if (current.messages.length > MAX_MESSAGES) current.messages.splice(0, current.messages.length - MAX_MESSAGES);
       persist();
     }
-    function bubble(kind, text, save = false) {
-      const node = document.createElement("div");
-      node.className = "chat-msg " + kind;
-      // Assistant replies are Markdown (bold, lists, code, math); everything else stays plain text.
+    // Assistant replies are Markdown (bold, lists, code, math); everything else stays plain text.
+    function fill(node, kind, text) {
+      node.replaceChildren();
       const markdown = kind === "assistant" && typeof NoctuaMarkdown !== "undefined";
       if (markdown) {
         try {
@@ -54,6 +53,11 @@ var NoctuaChat = {
           node.classList.add("md");
         } catch (error) { node.replaceChildren(); node.textContent = text; report?.(error); }
       } else node.textContent = text;
+    }
+    function bubble(kind, text, save = false) {
+      const node = document.createElement("div");
+      node.className = "chat-msg " + kind;
+      fill(node, kind, text);
       log.append(node);
       log.scrollTop = log.scrollHeight;
       if (save) record(kind, text);
@@ -573,17 +577,38 @@ var NoctuaChat = {
       bubble("user", text + (files.length ? (text ? "\n" : "") + files.map(file => "📎 " + file.name).join("\n") : ""), true);
       const status = bubble("status", "Working…");
       const {doc, stamp} = snapshot();
+      // The reply streams into a live bubble above the status line; the finished reply replaces it.
+      let live = null, pending = "", frame = 0;
+      const paint = () => {
+        frame = 0;
+        const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+        if (!pending) { live?.remove(); live = null; return; }
+        if (!live) { live = document.createElement("div"); live.className = "chat-msg assistant streaming"; log.insertBefore(live, status); }
+        fill(live, "assistant", pending);
+        if (follow) log.scrollTop = log.scrollHeight;
+      };
+      const stream = text => {
+        pending = text;
+        if (!frame) frame = window.requestAnimationFrame ? window.requestAnimationFrame(paint) : setTimeout(paint, 30);
+      };
+      const stopStream = () => {
+        if (frame) { window.cancelAnimationFrame ? window.cancelAnimationFrame(frame) : clearTimeout(frame); frame = 0; }
+        live?.remove(); live = null;
+      };
       let job;
       try {
-        job = agent.run({provider, skills: invokedSkills(text), fast: provider === "codex" ? fastOn(provider) : null, model: savedChoice(provider).model, effort: savedChoice(provider).effort, message: text || "See the attached files.", attachments: files.map(({name, type, data}) => ({name, type, data})), doc, onProgress: value => { status.textContent = value; }});
+        job = agent.run({provider, skills: invokedSkills(text), fast: provider === "codex" ? fastOn(provider) : null, model: savedChoice(provider).model, effort: savedChoice(provider).effort, message: text || "See the attached files.", attachments: files.map(({name, type, data}) => ({name, type, data})), doc, onProgress: value => { status.textContent = value; }, onText: stream});
         setRunning(job);
         const result = await job.promise;
-        status.remove();
+        stopStream(); status.remove();
         bubble("assistant", result.reply, true);
         if (result.proposal?.changes?.length) showProposal(result, stamp);
         else if (!embedded) bubble("status", "No changes to the note.");
       } catch (error) {
-        status.remove();
+        // Whatever had streamed before a stop stays visible (unsaved) so the user can still read it.
+        const partial = pending;
+        stopStream(); status.remove();
+        if (partial && error.code === "NOCTUA_CANCELLED") bubble("assistant", partial);
         if (error.code === "NOCTUA_CANCELLED") bubble("status", "Stopped.");
         else { bubble("error", error.message || String(error), true); report(error); }
       } finally { setRunning(null); input.focus(); }
