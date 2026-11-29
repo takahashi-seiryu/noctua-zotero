@@ -5,6 +5,10 @@ var NoctuaChat = {
   KIND_LABEL: {modified: "Edited", added: "Added", removed: "Removed", title: "Title", preamble: "Preamble", moved: "Order"},
 
   summarize(change) {
+    // Paper chat proposals span several notes: name the note each change belongs to.
+    if (change.kind === "note-edited") return `Edited note “${change.note}”`;
+    if (change.kind === "note-added") return `New note “${change.note}”`;
+    if (change.note) return `“${change.note}”: ` + NoctuaChat.summarize({...change, note: ""});
     const n = change.index + 1;
     if (change.kind === "modified") return `Edited block ${n}`;
     if (change.kind === "added") return `Added block ${n}`;
@@ -549,10 +553,14 @@ var NoctuaChat = {
       accept.id = "chat-apply"; discard.id = "chat-discard";
       accept.className = "primary";
       accept.append(icon("check"), "Apply"); discard.append("Discard");
-      accept.addEventListener("click", () => {
+      // The note editor applies synchronously; the paper chat saves notes in Zotero and answers with a summary.
+      accept.addEventListener("click", async () => {
+        accept.disabled = discard.disabled = true;
         try {
-          if (apply(result.proposal, stamp)) { bubble("status", "Applied. Undo restores the previous version."); clearProposal(); }
-        } catch (error) { report(error); }
+          const outcome = await apply(result.proposal, stamp);
+          if (outcome) { bubble("status", typeof outcome === "string" ? outcome : "Applied. Undo restores the previous version."); clearProposal(); }
+        } catch (error) { bubble("error", error.message || String(error), true); report(error); }
+        finally { accept.disabled = discard.disabled = false; }
       });
       discard.addEventListener("click", () => { clearProposal(); bubble("status", "Discarded."); });
       row.append(accept, discard);
@@ -580,6 +588,7 @@ var NoctuaChat = {
         const result = await job.promise;
         status.remove();
         bubble("assistant", result.reply, true);
+        for (const warning of result.proposal?.warnings || []) bubble("status", warning);
         if (result.proposal?.changes?.length) showProposal(result, stamp);
         else if (!embedded) bubble("status", "No changes to the note.");
       } catch (error) {

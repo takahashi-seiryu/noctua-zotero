@@ -631,15 +631,62 @@ print(json.dumps({"type":"result","subtype":"success","result":"PAPER-OK tools="
       cd.getElementById("chat-form").dispatchEvent(new chatWin.Event("submit",{bubbles:true,cancelable:true}));
       assert(await waitFor(()=>cd.getElementById("chat-log").textContent.includes("PAPER-OK")),"No answer from the paper assistant: "+cd.getElementById("chat-log").textContent);
       const answer=cd.getElementById("chat-log").textContent;
-      assert(answer.includes("tools=Read,Glob,Grep")&&answer.includes("page2=True")&&answer.includes("claim=True")&&answer.includes("note=False"),"The assistant did not get the paper read-only: "+answer);
-      assert(!cd.getElementById("chat-proposal")||cd.getElementById("chat-proposal").hidden,"A paper chat must not offer note edits");
+      // A paper with a parent item: the assistant may edit its notes, but a plain question proposes nothing.
+      assert(answer.includes("tools=Read,Edit,Write,Glob,Grep")&&answer.includes("page2=True")&&answer.includes("claim=True")&&answer.includes("note=False"),"The assistant did not get the paper: "+answer);
+      assert(!cd.getElementById("chat-proposal")||cd.getElementById("chat-proposal").hidden,"A question must not produce a note proposal");
       // Replies are Markdown: bold, lists, code and KaTeX math render instead of showing raw markers.
       {const reply=[...cd.querySelectorAll(".chat-msg.assistant")].pop();
         assert(reply.classList.contains("md")&&reply.querySelector("strong")?.textContent==="Key claim"&&reply.querySelectorAll("li").length===2&&reply.querySelector("li code")?.textContent==="paper.txt"&&reply.querySelector(".md-math .katex"),"The reply's Markdown did not render: "+reply.innerHTML.slice(0,400));
         assert(!/\*\*|`/.test(reply.textContent),"Raw Markdown markers are still visible: "+reply.textContent);}
+      result.passed.push("The paper assistant reads the PDF text and answers in the side-pane chat page");
+      // The paper chat reads and edits the paper's Noctua notes and Zotero notes, and creates new ones of each kind.
+      {const memo=new Zotero.Item("note");memo.parentID=paper.id;memo.setNote('<div data-schema-version="9"><p>Zotero memo</p></div>');await memo.saveTx();
+        const before=await Zotero.NoctuaNotes.paperNotes(attachment);
+        assert(before.canCreate&&before.zotero.some(n=>n.key===memo.key)&&before.noctua.length>0,"The paper's notes were not collected: "+JSON.stringify({z:before.zotero.length,n:before.noctua.length}));
+        const target=before.noctua[0].key;
+        const notesFake=PathUtils.join(PathUtils.tempDir,"noctua-fake-notes-"+Date.now()+".py");
+        await IOUtils.writeUTF8(notesFake,`#!/usr/bin/python3
+import sys,json,os
+req=sys.stdin.read()
+z="notes/zotero-${memo.key}.html"
+saw=os.path.exists(z) and "Zotero memo" in open(z).read() and os.path.exists("notes/noctua-${target}/note.tex")
+if saw:
+  html=open(z).read()
+  open(z,"w").write(html.replace("Zotero memo","Zotero memo EDITED"))
+  t="notes/noctua-${target}/note.tex"
+  open(t,"a").write("%%% block new text\\nAdded by paper chat\\n")
+  open("notes/new-chat.html","w").write("<p>New Zotero memo from chat</p>")
+  os.makedirs("notes/new-chat-note",exist_ok=True)
+  open("notes/new-chat-note/note.tex","w").write("New Noctua note from chat")
+  open("notes/new-chat-note/title.txt","w").write("Chat summary")
+print(json.dumps({"type":"result","subtype":"success","result":"NOTES-OK saw="+str(saw)+" prompt="+str("notes/zotero-${memo.key}.html (Zotero note)" in req),"session_id":"p2"}))
+`);
+        await IOUtils.setPermissions(notesFake,0o755);
+        Zotero.Prefs.set("extensions.noctua-notes.agent.claudePath",notesFake,true);
+        const zoteroCount=paper.getNotes().length,sourceCount=paper.getAttachments().filter(id=>storage.isSource(Zotero.Items.get(id))).length;
+        cd.getElementById("chat-input").value="Update my notes";
+        cd.getElementById("chat-form").dispatchEvent(new chatWin.Event("submit",{bubbles:true,cancelable:true}));
+        assert(await waitFor(()=>cd.getElementById("chat-log").textContent.includes("NOTES-OK")),"No answer from the notes request: "+cd.getElementById("chat-log").textContent);
+        assert(cd.getElementById("chat-log").textContent.includes("NOTES-OK saw=True prompt=True"),"The assistant did not see the paper's notes: "+cd.getElementById("chat-log").textContent);
+        assert(await waitFor(()=>!cd.getElementById("chat-proposal").hidden&&cd.getElementById("chat-apply")),"The notes proposal was not shown");
+        const summary=cd.getElementById("chat-proposal").textContent;
+        assert(summary.includes("Proposed changes (4)")&&summary.includes("Edited note")&&summary.includes("New note “Chat summary”"),"The proposal does not list the note changes: "+summary);
+        assert(!memo.getNote().includes("EDITED"),"Nothing may change before Apply");
+        cd.getElementById("chat-apply").click();
+        assert(await waitFor(()=>cd.getElementById("chat-log").textContent.includes("Applied to 4 notes")),"The proposal was not applied: "+cd.getElementById("chat-log").textContent);
+        assert(memo.getNote().includes("Zotero memo EDITED"),"The Zotero note was not updated: "+memo.getNote());
+        assert(paper.getNotes().length===zoteroCount+1&&paper.getNotes().map(id=>Zotero.Items.get(id)).some(n=>n.getNote().includes("New Zotero memo from chat")),"A new Zotero child note was not created");
+        const sources=paper.getAttachments().map(id=>Zotero.Items.get(id)).filter(item=>storage.isSource(item));
+        assert(sources.length===sourceCount+1,"A new Noctua note was not created");
+        const created=sources.find(item=>item.getField("title")==="Chat summary");
+        assert(created&&(await storage.load(created)).doc.blocks.some(b=>b.src==="New Noctua note from chat"),"The new Noctua note has the wrong content");
+        const open=Zotero.NoctuaNotes.openNoctua(target);
+        const edited=open?open.editorWindow.NoctuaNotesEditor.getDocument():(await storage.load(Zotero.Items.getByLibraryAndKey(paper.libraryID,target))).doc;
+        assert(edited.blocks.some(b=>b.src==="Added by paper chat"),"The existing Noctua note was not edited"+(open?" (open editor)":""));
+        Zotero.Prefs.clear("extensions.noctua-notes.agent.claudePath",true);await IOUtils.remove(notesFake,{ignoreAbsent:true});
+        result.passed.push("The paper chat edits the paper's Noctua and Zotero notes and creates new ones after Apply"+(open?" (through the open editor)":""));}
       frame.remove();
       Zotero.Prefs.clear("extensions.noctua-notes.agent.claudePath",true);await IOUtils.remove(fake,{ignoreAbsent:true});
-      result.passed.push("The paper assistant reads the PDF text through read-only tools and answers in the side-pane chat page");
       // A note under a paper with a PDF: the note assistant reads the paper too.
       {const noteFake=PathUtils.join(PathUtils.tempDir,"noctua-fake-notepaper-"+Date.now()+".py");
         await IOUtils.writeUTF8(noteFake,`#!/usr/bin/python3

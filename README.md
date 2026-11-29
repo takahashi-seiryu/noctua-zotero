@@ -31,8 +31,11 @@ The assistant needs the [Claude](https://docs.claude.com/en/docs/claude-code) or
 - **Reading mode**: the eye button (or ⌘E / Ctrl+E) makes the note read-only and hides the editing controls; press it again to edit.
   Clicking a citation shows the cited paper's PDF in the split view, or jumps to its entry in the reference list when it has no PDF.
 - **Assistant**: the note editor has a Claude/Codex chat that edits the note and can read the paper as reference.
-  In the PDF reader, the **✨ Noctua Chat** button (below Zotero's yellow Notes button) opens a read-only chat about the
-  paper: full text with page markers, metadata and your highlights. Model, reasoning level, Codex Fast mode, attachments,
+  In the PDF reader, the **✨ Noctua Chat** button (below Zotero's yellow Notes button) opens a chat about the
+  paper: full text with page markers, metadata and your highlights. It also reads the paper's notes, both Noctua notes
+  and Zotero's own notes, and can edit them or add new ones when you ask. Its edits appear as a proposal; nothing
+  changes until you press Apply. A note edited since the assistant read it is skipped, and notes are never deleted.
+  A PDF without a parent item has no notes, so its chat stays read-only. Model, reasoning level, Codex Fast mode, attachments,
   `/` commands and `$` skills are supported. Replies render Markdown (headings, bold, lists, code, tables) and `$math$`.
 - **iPhone photos**: the 📱 button in the chat shows a QR code; scan it with the iPhone camera and every photo you take
   lands in the chat as an attachment (works with Claude and Codex). It runs over [Tailscale](https://tailscale.com),

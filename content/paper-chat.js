@@ -15,8 +15,8 @@ window.startPaperChat = function (host) {
   const report = error => { try { host?.onError?.(error); } catch (_) {} };
   return NoctuaChat.mount({
     host, document, window, store, report, embedded: true,
-    // There is no note to propose edits to: the assistant only reads the paper.
+    // The assistant reads the paper and may propose edits to the paper's notes; the host saves them in Zotero.
     snapshot: () => ({doc: {id: host.session.id}, stamp: ""}),
-    apply: () => false
+    apply: proposal => host.notes ? host.notes.apply(proposal) : false
   });
 };
