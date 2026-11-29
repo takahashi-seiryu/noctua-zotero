@@ -213,7 +213,7 @@ var NoctuaMarkdown = (() => {
           const p = el("p");
           b.lines.forEach((line, n) => { if (n) p.append(el("br")); inlines(p, line); });
           parent.append(p);
-        } else if (b.t === "h") { const h = el("h" + Math.min(6, b.level + 2)); inlines(h, b.c); parent.append(h); }  // replies' # headings stay small
+        } else if (b.t === "h") { const h = el("h" + Math.min(6, b.level + 2)); inlines(h, b.c); parent.append(h); }  // # to ### map to h3 to h5, below the page headings
         else if (b.t === "hr") parent.append(el("hr"));
         else if (b.t === "pre") { const pre = el("pre"), code = el("code"); code.textContent = b.v; if (b.lang) code.dataset.lang = b.lang; pre.append(code); parent.append(pre); }
         else if (b.t === "math") parent.append(math(b.v, true));
