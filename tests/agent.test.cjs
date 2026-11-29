@@ -325,3 +325,63 @@ let input="";process.stdin.on("data",d=>{input+=d;if(input.includes("\\n")){
   const codex=agent.parseCodexModels({models:[{slug:"new",display_name:"New",visibility:"list",priority:1,description:"Latest workhorse"},{slug:"old",display_name:"Old",visibility:"list",priority:2,description:"Older generation workhorse model."}]});
   assert.deepEqual(codex.map(m=>m.older),[false,true]);
 });
+
+test("paper notes export as editable files and come back as a multi-note proposal",()=>{
+  const notes={canCreate:true,noctua:[{key:"NOCTUA01",doc:doc()}],zotero:[{key:"ZOTERO01",title:"Reading log",html:'<div data-schema-version="9"><h1>Reading log</h1><p>first</p></div>'},{key:"bad key",title:"x",html:"x"}]};
+  const files=agent.exportPaperNotes(notes);
+  assert.deepEqual(Object.keys(files).sort(),["notes/noctua-NOCTUA01/note.tex","notes/noctua-NOCTUA01/preamble.tex","notes/noctua-NOCTUA01/title.txt","notes/zotero-ZOTERO01.html"]);
+  assert.equal(files["notes/noctua-NOCTUA01/note.tex"],agent.exportNote(doc())["note.tex"]);
+  // Untouched files: nothing to propose.
+  assert.equal(agent.parsePaperNotes({...files},notes,makeId),null);
+  const edited={...files,
+    "notes/noctua-NOCTUA01/note.tex":files["notes/noctua-NOCTUA01/note.tex"].replace("Intro text","Better intro"),
+    "notes/zotero-ZOTERO01.html":'<div data-schema-version="9"><h1>Reading log</h1><p>first</p><p onclick="x()">second</p><script>bad()</script></div>',
+    "notes/new-summary/note.tex":"A summary with $x$.","notes/new-summary/title.txt":"Summary\n",
+    "notes/new-todo.html":"<p>Check <strong>Eq. 3</strong></p>"};
+  const p=agent.parsePaperNotes(edited,notes,makeId);
+  assert.deepEqual(p.notes.map(n=>[n.type,n.key]),[["noctua","NOCTUA01"],["zotero","ZOTERO01"],["zotero",null],["noctua",null]]);
+  assert.equal(p.notes[0].proposal.blocks[0].src,"Better intro");assert.equal(p.notes[0].base.title,"Paper notes");
+  assert.doesNotMatch(p.notes[1].after,/onclick|script|bad\(\)/);assert.match(p.notes[1].after,/<p>second<\/p>/);
+  assert.equal(p.notes[1].before,notes.zotero[0].html);
+  assert.match(p.notes[2].after,/^<div data-schema-version="9"><p>Check/);assert.equal(p.notes[2].title,"Check Eq. 3");
+  assert.equal(p.notes[3].title,"Summary");assert.deepEqual(p.notes[3].proposal.blocks.map(b=>b.src),["A summary with $x$."]);
+  assert.deepEqual(p.changes.map(c=>c.kind),["modified","note-edited","note-added","note-added"]);
+  assert.equal(p.changes[0].note,"Paper notes");assert.match(p.changes[1].after,/first\nsecond/);
+  // Deleting a note's file never deletes the note.
+  const gone={...files};delete gone["notes/zotero-ZOTERO01.html"];delete gone["notes/noctua-NOCTUA01/note.tex"];
+  const g=agent.parsePaperNotes(gone,notes,makeId);
+  assert.equal(g.notes.length,0);assert.equal(g.warnings.length,2);assert.match(g.warnings[0],/not deleted/);
+  // Without a parent item nothing can be created.
+  assert.equal(agent.parsePaperNotes({"notes/new.html":"<p>x</p>"},{canCreate:false},makeId),null);
+});
+
+test("the paper prompt describes the notes only when they can be written",()=>{
+  const notes={canCreate:true,noctua:[{key:"NOCTUA01",doc:doc()}],zotero:[{key:"ZOTERO01",title:"Reading log",html:""}]};
+  const prompt=agent.buildPaperPrompt("Add a summary note",[],false,[],"claude",notes);
+  assert.match(prompt,/notes\/noctua-NOCTUA01\/ \(Noctua note\) "Paper notes"/);assert.match(prompt,/notes\/zotero-ZOTERO01\.html \(Zotero note\) "Reading log"/);
+  assert.match(prompt,/notes\/new-<short-name>/);assert.doesNotMatch(prompt,/you have read-only access/);
+  assert.match(agent.buildPaperPrompt("Q",[],false,[],"codex",notes),/apply_patch/);
+  assert.match(agent.buildPaperPrompt("Q",[],false,[],"claude",{canCreate:true,noctua:[],zotero:[]}),/There are none yet/);
+  assert.match(agent.buildPaperPrompt("Q",[],false,[],"claude",null),/you have read-only access/);
+});
+
+test("the paper assistant edits notes with write tools and stale notes from earlier requests disappear",async()=>{
+  const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"noctua-agent-notes-"));
+  const cli=fakeCli(tmp,`
+    const tools=process.argv[process.argv.indexOf("--tools")+1];
+    const z="notes/zotero-ZOTERO01.html",stale=fs.existsSync("notes/new-old.html");
+    if(input.includes("EDIT")){fs.writeFileSync(z,fs.readFileSync(z,"utf8").replace("first","edited"));fs.writeFileSync("notes/new-old.html","<p>new</p>");}
+    console.log(JSON.stringify({type:"result",subtype:"success",result:"tools="+tools+";stale="+stale,session_id:"p2"}));`);
+  const rt=agent.create({...shims(tmp),Zotero:{Prefs:{get:key=>key.endsWith("agent.claudePath")?cli:""}},tempBase:tmp,home:tmp,env:{PATH:process.env.PATH},makeId});
+  const notes=async()=>({canCreate:true,noctua:[{key:"NOCTUA01",doc:doc()}],zotero:[{key:"ZOTERO01",title:"Log",html:"<div data-schema-version=\"9\"><p>first</p></div>"}]});
+  const first=await rt.run({provider:"claude",sessionKey:"paper-n",message:"EDIT",mode:"paper",paper:async()=>({text:"x"}),notes}).promise;
+  assert.equal(first.reply,"tools=Read,Edit,Write,Glob,Grep;stale=false");
+  assert.deepEqual(first.proposal.notes.map(n=>[n.type,n.key]),[["zotero","ZOTERO01"],["zotero",null]]);
+  assert.match(first.proposal.notes[0].after,/edited/);
+  const second=await rt.run({provider:"claude",sessionKey:"paper-n",message:"question",mode:"paper",paper:async()=>({text:"x"}),notes}).promise;
+  assert.equal(second.reply,"tools=Read,Edit,Write,Glob,Grep;stale=false");assert.equal(second.proposal,null);
+  // A PDF without a parent item stays read-only.
+  const lone=await rt.run({provider:"claude",sessionKey:"paper-l",message:"q",mode:"paper",paper:async()=>({text:"x"}),notes:async()=>({canCreate:false})}).promise;
+  assert.equal(lone.reply,"tools=Read,Glob,Grep;stale=false");assert.equal(lone.proposal,null);
+  await rt.cleanup();
+});
