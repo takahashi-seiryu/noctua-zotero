@@ -1,4 +1,5 @@
 pref("extensions.noctua-notes.theme", "light");
+pref("extensions.noctua-notes.mcp.enabled", false);
 pref("extensions.noctua-notes.previewPosition", "right");
 pref("extensions.noctua-notes.agent.notePaper", true);
 pref("extensions.noctua-notes.contentWidth", 60);

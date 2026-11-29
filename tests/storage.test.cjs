@@ -64,6 +64,7 @@ async function bootstrapForStorage(f) {
     Services:{io:{newURI:uri=>uri},uuid:{},dirsvc:{get:()=>({path:'/tmp'})},env:{get:()=>''},scriptloader:{loadSubScript(uri,scope){
       if(uri.endsWith('/model.js'))scope.NoctuaNotesModel=model;
       if(uri.endsWith('/storage.js'))scope.NoctuaNotesStorage=function(){return f.storage;};
+      if(uri.endsWith('/mcp-bridge.js'))scope.NoctuaMCPBridge=require('../lib/mcp-bridge.js');
       if(uri.endsWith('/settings.js'))scope.NoctuaNotesSettings={create:async()=>({appearance:{}})};
       if(uri.endsWith('/activation.js'))scope.NoctuaNotesActivation={installNotes:()=>()=>{}};
       if(uri.endsWith('/agent.js'))scope.NoctuaAgent={create:()=>({cleanup:async()=>{},providers:async()=>[],run(){},forget(){}})};

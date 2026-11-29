@@ -11,6 +11,7 @@ async function startup({id, version, rootURI}) {
   const scope = {TextEncoder, TextDecoder};
   Services.scriptloader.loadSubScript(rootURI + "lib/model.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/storage.js", scope);
+  Services.scriptloader.loadSubScript(rootURI + "lib/mcp-bridge.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/references.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/activation.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/pane.js", scope);
@@ -357,6 +358,8 @@ async function startup({id, version, rootURI}) {
         const session = {id:source?.key || uuid(), item:source, libraryID,
           parentID:source?.parentID || parent?.id || null,
           collectionID:owner.ZoteroPane.getSelectedCollections?.()[0]?.id || null};
+        const savingSource=source && storage.pendingSave(session);
+        if(savingSource)await savingSource;
         let doc = imported?.doc || (source ? (await storage.load(source)).doc : scope.NoctuaNotesModel.blank(session.id));
         session.id = doc.id;
         const draft = await storage.getDraft(session.id);
@@ -503,6 +506,12 @@ async function startup({id, version, rootURI}) {
   };
   Zotero.uiReadyPromise?.then(() => { for (const window of Zotero.getMainWindows()) NoctuaNotes?.installReaderChat(window); });
   Zotero.NoctuaNotes = NoctuaNotes;
+  NoctuaNotes.mcp = scope.NoctuaMCPBridge.create({Zotero, storage, model:scope.NoctuaNotesModel,
+    tabs:NoctuaNotes.tabs, opening:NoctuaNotes.opening, uuid, IOUtils, PathUtils,
+    restoreInstallPref:(name,value)=>value===null ? Services.prefs.clearUserPref(name) :
+      typeof value==="boolean" ? Services.prefs.setBoolPref(name,value) : Services.prefs.setIntPref(name,value)});
+  // The bridge is opt-in; a bridge failure must not disable the editor.
+  try { await NoctuaNotes.mcp.start(); } catch (error) { Zotero.logError(error); }
   // Zotero picks an item-tree icon from getItemTypeIconName(); give Noctua sources their own.
   const itemProto = Zotero.Item?.prototype;
   if (itemProto) {
@@ -585,6 +594,7 @@ function onMainWindowLoad({window}) {
 }
 async function shutdown() {
   if (NoctuaNotes) {
+    NoctuaNotes.mcp?.stop?.();
     NoctuaNotes.settings?.destroy();
     NoctuaNotes.unregisterPane?.();
     for (const handle of NoctuaNotes.readerChats?.values() || []) { try { handle.destroy(); } catch (error) { Zotero.logError(error); } }

@@ -71,3 +71,7 @@ Releases are built by GitHub Actions from `main`: **Actions → Release → Run 
 the latest release/tag and is stamped into the build, so `version` in `manifest.json` only labels local builds.
 Vendored KaTeX and the LaTeX/ink code keep their upstream licences ([third-party notices](THIRD_PARTY_NOTICES.md)).
 Not yet included: PDF-annotation drag-in, note-link search, handwriting recognition.
+
+## MCP integration (development)
+
+An opt-in authenticated loopback bridge connects the companion `noctua-mcp` server to the live editor and native saves. It supports read, create, append and text-block updates, private pre-edit backups, mutation receipts and conflict checks. The bridge is disabled by default. See [MCP bridge](docs/mcp.md). Run `python3 scripts/test-zotero.py --mcp` against the isolated test app before deployment.
