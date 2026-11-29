@@ -5,6 +5,10 @@ var NoctuaChat = {
   KIND_LABEL: {modified: "Edited", added: "Added", removed: "Removed", title: "Title", preamble: "Preamble", moved: "Order"},
 
   summarize(change) {
+    // Paper chat proposals span several notes: name the note each change belongs to.
+    if (change.kind === "note-edited") return `Edited note “${change.note}”`;
+    if (change.kind === "note-added") return `New note “${change.note}”`;
+    if (change.note) return `“${change.note}”: ` + NoctuaChat.summarize({...change, note: ""});
     const n = change.index + 1;
     if (change.kind === "modified") return `Edited block ${n}`;
     if (change.kind === "added") return `Added block ${n}`;
@@ -553,10 +557,14 @@ var NoctuaChat = {
       accept.id = "chat-apply"; discard.id = "chat-discard";
       accept.className = "primary";
       accept.append(icon("check"), "Apply"); discard.append("Discard");
-      accept.addEventListener("click", () => {
+      // The note editor applies synchronously; the paper chat saves notes in Zotero and answers with a summary.
+      accept.addEventListener("click", async () => {
+        accept.disabled = discard.disabled = true;
         try {
-          if (apply(result.proposal, stamp)) { bubble("status", "Applied. Undo restores the previous version."); clearProposal(); }
-        } catch (error) { report(error); }
+          const outcome = await apply(result.proposal, stamp);
+          if (outcome) { bubble("status", typeof outcome === "string" ? outcome : "Applied. Undo restores the previous version."); clearProposal(); }
+        } catch (error) { bubble("error", error.message || String(error), true); report(error); }
+        finally { accept.disabled = discard.disabled = false; }
       });
       discard.addEventListener("click", () => { clearProposal(); bubble("status", "Discarded."); });
       row.append(accept, discard);
@@ -602,6 +610,7 @@ var NoctuaChat = {
         const result = await job.promise;
         stopStream(); status.remove();
         bubble("assistant", result.reply, true);
+        for (const warning of result.proposal?.warnings || []) bubble("status", warning);
         if (result.proposal?.changes?.length) showProposal(result, stamp);
         else if (!embedded) bubble("status", "No changes to the note.");
       } catch (error) {
@@ -633,9 +642,26 @@ var NoctuaChat = {
       if (running) running.cancel(); else submit();
     });
     input.addEventListener("input", grow);
+    // Gecko on macOS can deliver a plain Enter keydown (isComposing false) while a Korean
+    // syllable is still being composed; the IME commits that syllable after the keydown, so
+    // sending right away clears the box and the last character reappears. Track composition
+    // ourselves and send once it has ended.
+    let composing = false, enterAfterComposition = false;
+    const enter = () => { if (slash.box) pickSlash(slash.active); else if (!running) submit(); };
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => {
+      composing = false;
+      if (enterAfterComposition) { enterAfterComposition = false; setTimeout(enter, 0); }
+    });
     input.addEventListener("keydown", event => {
+      // Enter confirms IME composition (e.g. Japanese candidates); only a plain Enter sends.
+      if (event.key === "Enter" && !event.shiftKey && composing && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault(); enterAfterComposition = true;
+        // Fallback in case the IME never reports the end of the composition.
+        setTimeout(() => { if (enterAfterComposition) { enterAfterComposition = composing = false; enter(); } }, 150);
+        return;
+      }
       if (slashKey(event)) return;
-      // Enter confirms IME composition (e.g. Korean); only a plain Enter sends.
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!running) submit(); }
     });
     select.addEventListener("change", () => { store.set("agent.provider", select.value); renderProviders(); });
