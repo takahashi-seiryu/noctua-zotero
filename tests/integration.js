@@ -424,6 +424,16 @@ print(json.dumps({"type":"turn.completed"}))
         assert(input.value==="","The command text should be removed from the message: "+JSON.stringify(input.value));
         assert(!d.querySelector(".slash-pop"),"The list should close after choosing");
         d.getElementById("chat-model").click();await wait(()=>d.getElementById("chat-model-pop").hidden);
+        // Gecko can send a plain Enter before the IME commits the last syllable; wait for compositionend.
+        input.value="/mo";input.setSelectionRange(3,3);input.dispatchEvent(new win.Event("input",{bubbles:true}));
+        assert(await wait(()=>d.querySelector(".slash-pop .slash-row")),"Typing / should list commands again");
+        input.dispatchEvent(new win.CompositionEvent("compositionstart",{bubbles:true}));
+        input.dispatchEvent(new win.KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+        assert(d.getElementById("chat-model-pop").hidden,"Enter during composition should wait for the IME to commit");
+        input.dispatchEvent(new win.CompositionEvent("compositionend",{bubbles:true,data:"o"}));
+        assert(await wait(()=>!d.getElementById("chat-model-pop").hidden),"Enter should act once the composition ends");
+        assert(input.value==="","The committed text should not remain: "+JSON.stringify(input.value));
+        d.getElementById("chat-model").click();await wait(()=>d.getElementById("chat-model-pop").hidden);
         input.value="$";input.setSelectionRange(1,1);input.dispatchEvent(new win.Event("input",{bubbles:true}));
         await new Promise(r=>setTimeout(r,400));
         assert([...d.querySelectorAll(".slash-pop .slash-tag")].every(t=>t.textContent==="skill"),"$ should list skills only");
