@@ -36,7 +36,7 @@ The assistant needs the [Claude](https://docs.claude.com/en/docs/claude-code) or
   and Zotero's own notes, and can edit them or add new ones when you ask. Its edits appear as a proposal; nothing
   changes until you press Apply. A note edited since the assistant read it is skipped, and notes are never deleted.
   A PDF without a parent item has no notes, so its chat stays read-only. Model, reasoning level, Codex Fast mode, attachments,
-  `/` commands and `$` skills are supported. Replies render Markdown (headings, bold, lists, code, tables) and `$math$`.
+  `/` commands and `$` skills are supported. Replies stream in as they are written and render Markdown (headings, bold, lists, code, tables) and `$math$`.
 - **iPhone photos**: the 📱 button in the chat shows a QR code; scan it with the iPhone camera and every photo you take
   lands in the chat as an attachment (works with Claude and Codex). It runs over [Tailscale](https://tailscale.com),
   so both devices need Tailscale on the same tailnet; only tailnet devices can reach the temporary server, which needs the
