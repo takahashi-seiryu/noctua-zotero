@@ -608,9 +608,26 @@ var NoctuaChat = {
       if (running) running.cancel(); else submit();
     });
     input.addEventListener("input", grow);
+    // Gecko on macOS can deliver a plain Enter keydown (isComposing false) while a Korean
+    // syllable is still being composed; the IME commits that syllable after the keydown, so
+    // sending right away clears the box and the last character reappears. Track composition
+    // ourselves and send once it has ended.
+    let composing = false, enterAfterComposition = false;
+    const enter = () => { if (slash.box) pickSlash(slash.active); else if (!running) submit(); };
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => {
+      composing = false;
+      if (enterAfterComposition) { enterAfterComposition = false; setTimeout(enter, 0); }
+    });
     input.addEventListener("keydown", event => {
+      // Enter confirms IME composition (e.g. Japanese candidates); only a plain Enter sends.
+      if (event.key === "Enter" && !event.shiftKey && composing && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault(); enterAfterComposition = true;
+        // Fallback in case the IME never reports the end of the composition.
+        setTimeout(() => { if (enterAfterComposition) { enterAfterComposition = composing = false; enter(); } }, 150);
+        return;
+      }
       if (slashKey(event)) return;
-      // Enter confirms IME composition (e.g. Korean); only a plain Enter sends.
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); if (!running) submit(); }
     });
     select.addEventListener("change", () => { store.set("agent.provider", select.value); renderProviders(); });
