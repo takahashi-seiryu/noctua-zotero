@@ -87,14 +87,49 @@ async function startup({id, version, rootURI}) {
       style.textContent=`.icon.icon-item-type[data-item-type="${this.tabIconName}"], .icon-item-type[data-item-type="${this.tabIconName}"]{background:url("chrome://noctuanotes/content/icons/noctua-notes.svg") no-repeat center/contain !important}`;
       document.documentElement.append(style);
     },
-    // The text of a paper's PDF with its metadata and the reader's highlights, for the reading assistant.
+    // Plain text of an EPUB (its XHTML chapters in reading order of the archive) or an HTML snapshot.
+    async documentText(attachment) {
+      const path = await attachment.getFilePathAsync();
+      if (!path) throw new Error("The attachment's file is missing.");
+      const parse = (markup, type) => {
+        const doc = new DOMParser().parseFromString(markup, type);
+        doc.querySelectorAll("script,style,nav,head").forEach(node => node.remove());
+        return (doc.body?.textContent || doc.documentElement?.textContent || "").replace(/[ \t\u00a0]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+      };
+      const lazy = {NetUtil: ChromeUtils.importESModule("resource://gre/modules/NetUtil.sys.mjs").NetUtil};
+      const LIMIT = 2_000_000;
+      if (attachment.attachmentReaderType !== "epub") return parse(await IOUtils.readUTF8(path), "text/html").slice(0, LIMIT);
+      const reader = Cc["@mozilla.org/libjar/zip-reader;1"].createInstance(Ci.nsIZipReader);
+      reader.open(Zotero.File.pathToFile(path));
+      try {
+        const names = [...reader.findEntries("*")].filter(name => /\.(xhtml|html|htm)$/i.test(name)).sort();
+        let text = "";
+        for (const name of names) {
+          const stream = reader.getInputStream(name);
+          const bytes = lazy.NetUtil.readInputStream(stream, stream.available());
+          stream.close();
+          const part = parse(new TextDecoder().decode(bytes), "application/xhtml+xml");
+          if (part) text += part + "\n\n";
+          if (text.length > LIMIT) break;
+        }
+        return text.slice(0, LIMIT);
+      } finally { reader.close(); }
+    },
+    // The text of a paper's PDF, EPUB or snapshot with its metadata and the reader's highlights, for the reading assistant.
     async paperContext(item) {
-      const attachment = item.isPDFAttachment?.() ? item
-        : item.getAttachments().map(id => Zotero.Items.get(id)).find(a => a && !a.deleted && a.isPDFAttachment());
-      if (!attachment) throw new Error("This item has no PDF to read.");
+      const readable = a => a && (a.isPDFAttachment?.() || (a.isFileAttachment?.() && ["epub", "snapshot"].includes(a.attachmentReaderType)));
+      const attachment = readable(item) ? item
+        : item.getAttachments().map(id => Zotero.Items.get(id)).find(a => a && !a.deleted && readable(a));
+      if (!attachment) throw new Error("This item has no PDF, EPUB or snapshot to read.");
       const parent = attachment.parentID ? Zotero.Items.get(attachment.parentID) : (item.isRegularItem() ? item : null);
-      const result = await Zotero.PDFWorker.getFullText(attachment.id, null, true);
-      if (!result?.text?.trim()) throw new Error("This PDF has no text layer to read (it may be a scan).");
+      let result;
+      if (attachment.isPDFAttachment()) {
+        result = await Zotero.PDFWorker.getFullText(attachment.id, null, true);
+        if (!result?.text?.trim()) throw new Error("This PDF has no text layer to read (it may be a scan).");
+      } else {
+        result = {text: await this.documentText(attachment)};
+        if (!result.text.trim()) throw new Error("This document has no readable text.");
+      }
       const field = name => { try { return parent?.getField(name) || ""; } catch (_) { return ""; } };
       const annotations = [];
       try {
@@ -385,7 +420,7 @@ async function startup({id, version, rootURI}) {
         const references=await this.referenceIndex(libraryID);
         // The note assistant may read the paper's PDF too (a setting; off keeps the text on this computer).
         const readsPaper = !!parent?.isRegularItem?.() && Zotero.Prefs.get("extensions.noctua-notes.agent.notePaper", true) !== false
-          && parent.getAttachments().some(id => { const a = Zotero.Items.get(id); return a && !a.deleted && a.isPDFAttachment(); });
+          && parent.getAttachments().some(id => { const a = Zotero.Items.get(id); return a && !a.deleted && (a.isPDFAttachment() || (a.isFileAttachment?.() && ["epub", "snapshot"].includes(a.attachmentReaderType))); });
         // Split view: the paper's PDF (or any library PDF) beside the note. Built on first use.
         let splitView = null;
         const ensureSplit = () => splitView ||= scope.NoctuaSplitView.create({Zotero, owner, tabID:tab.id, container:tab.container, frame, parent,
