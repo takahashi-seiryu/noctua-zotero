@@ -12,6 +12,7 @@
   No Zotero application source is bundled in this package.
 
 - `content/icons/noctua-chat.svg` and `noctua-chat-dark.svg` are the official Lucide `sparkles` icon (light and dark strokes), same source as below.
+- `content/icons/chatgpt.svg` and `chatgpt-dark.svg` are the official Lucide `message-square-text` icon (light and dark strokes), same source.
 - `content/icons/{sun,moon,settings}.svg` and the inline editor
   icons are official [Lucide](https://lucide.dev/icons/) artwork, obtained from
   `https://github.com/lucide-icons/lucide/tree/main/icons` on 2026-11-02.

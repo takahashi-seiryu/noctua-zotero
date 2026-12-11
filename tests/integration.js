@@ -761,9 +761,19 @@ print(json.dumps({"type":"result","subtype":"success","result":"NOTE-PAPER-OK pa
         const order=[...sidenav.children];
         const notesAt=order.indexOf(sidenav.querySelector('.btn[data-pane="context-notes"]').parentElement),chatAt=order.indexOf(wrapper),locateAt=order.indexOf(sidenav.querySelector('.btn[data-action="locate"]').parentElement);
         assert(notesAt<chatAt&&chatAt<locateAt,"The chat button belongs below Notes and above Locate: "+[notesAt,chatAt,locateAt]);
-        assert(order[chatAt-1].classList.contains("divider")&&order[chatAt+1].classList.contains("divider"),"The chat button needs its own divider on both sides");
+        assert(order[chatAt-1].classList.contains("divider")&&order[chatAt+2].classList.contains("divider"),"The chat buttons need a divider on both sides");
         assert(![...readerDetails.querySelectorAll("item-pane-custom-section")].some(node=>node.paneID?.includes("noctua-chat")&&!node.hidden),"The item pane must not repeat the chat once it has its own view");
         mainWindow.ZoteroContextPane.collapsed=false;
+        {const web=sidenav.querySelector(".noctua-web-wrapper");
+          assert(web&&!web.hidden&&order.indexOf(web)===chatAt+1,"The ChatGPT button belongs right after Noctua Chat");
+          mainWindow.ZoteroContextPane.collapsed=false;
+          web.querySelector(".btn").click();
+          const webView=mainWindow.document.getElementById("noctua-web-view");
+          assert(deck.selectedPanel===webView&&web.classList.contains("highlight"),"Pressing the ChatGPT button should swap the pane for the web view");
+          let webBrowser=null;for(let n=0;n<50&&!webBrowser;n++){await new Promise(r=>setTimeout(r,100));webBrowser=webView.querySelector("browser");}
+          assert(webBrowser&&webBrowser.getAttribute("src")==="https://chatgpt.com/","The web view should point at chatgpt.com");
+          web.querySelector(".btn").click();
+          assert(deck.selectedPanel!==webView,"Pressing the ChatGPT button again should bring the item pane back");}
         wrapper.querySelector(".btn").click();
         const view=mainWindow.document.getElementById("noctua-chat-view");
         assert(deck.selectedPanel===view,"Pressing the button should swap the pane for the chat");

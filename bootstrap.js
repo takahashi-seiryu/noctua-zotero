@@ -16,6 +16,7 @@ async function startup({id, version, rootURI}) {
   Services.scriptloader.loadSubScript(rootURI + "lib/activation.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/pane.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/readerchat.js", scope);
+  Services.scriptloader.loadSubScript(rootURI + "lib/webchat.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/splitview.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/settings.js", scope);
   Services.scriptloader.loadSubScript(rootURI + "lib/agent.js", scope);
@@ -539,7 +540,16 @@ async function startup({id, version, rootURI}) {
       if (handle) NoctuaNotes.readerChats.set(window, handle);
     } catch (error) { Zotero.logError(error); }
   };
-  Zotero.uiReadyPromise?.then(() => { for (const window of Zotero.getMainWindows()) NoctuaNotes?.installReaderChat(window); });
+  NoctuaNotes.webChats = new Map();
+  NoctuaNotes.installWebChat = window => {
+    if (NoctuaNotes.webChats.has(window) || window.closed) return;
+    try {
+      const handle = scope.NoctuaWebChat.install({window, Zotero,
+        icon:"chrome://noctuanotes/content/icons/chatgpt.svg", darkIcon:"chrome://noctuanotes/content/icons/chatgpt-dark.svg", title:"ChatGPT"});
+      if (handle) NoctuaNotes.webChats.set(window, handle);
+    } catch (error) { Zotero.logError(error); }
+  };
+  Zotero.uiReadyPromise?.then(() => { for (const window of Zotero.getMainWindows()) { NoctuaNotes?.installReaderChat(window); NoctuaNotes?.installWebChat(window); } });
   Zotero.NoctuaNotes = NoctuaNotes;
   NoctuaNotes.mcp = scope.NoctuaMCPBridge.create({Zotero, storage, model:scope.NoctuaNotesModel,
     tabs:NoctuaNotes.tabs, opening:NoctuaNotes.opening, uuid, IOUtils, PathUtils,
@@ -625,7 +635,7 @@ function install() {}
 function uninstall() {}
 function onMainWindowLoad({window}) {
   NoctuaNotes?.loadLocalization(window);
-  Zotero.uiReadyPromise?.then(() => NoctuaNotes?.installReaderChat(window));
+  Zotero.uiReadyPromise?.then(() => { NoctuaNotes?.installReaderChat(window); NoctuaNotes?.installWebChat(window); });
 }
 async function shutdown() {
   if (NoctuaNotes) {
@@ -634,6 +644,8 @@ async function shutdown() {
     NoctuaNotes.unregisterPane?.();
     for (const handle of NoctuaNotes.readerChats?.values() || []) { try { handle.destroy(); } catch (error) { Zotero.logError(error); } }
     NoctuaNotes.readerChats?.clear();
+    for (const handle of NoctuaNotes.webChats?.values() || []) { try { handle.destroy(); } catch (error) { Zotero.logError(error); } }
+    NoctuaNotes.webChats?.clear();
     NoctuaNotes.uninstallNativeNotes?.();
     try {NoctuaNotes.phone?.stop();} catch(error) {Zotero.logError(error);}
     try {await NoctuaNotes.agent?.cleanup();} catch(error) {Zotero.logError(error);}
