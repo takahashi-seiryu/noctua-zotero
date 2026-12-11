@@ -37,6 +37,8 @@ The assistant needs the [Claude](https://docs.claude.com/en/docs/claude-code) or
   changes until you press Apply. A note edited since the assistant read it is skipped, and notes are never deleted.
   A PDF without a parent item has no notes, so its chat stays read-only. Model, reasoning level, Codex Fast mode, attachments,
   `/` commands and `$` skills are supported. Replies stream in as they are written and render Markdown (headings, bold, lists, code, tables) and `$math$`.
+  Next to it, the **ChatGPT** button opens chatgpt.com in its own side-pane view. It is the regular website: sign in once, and the
+  conversation stays while you switch papers. It cannot see your library or the paper; use the Claude/Codex chat for that.
 - **iPhone photos**: the 📱 button in the chat shows a QR code; scan it with the iPhone camera and every photo you take
   lands in the chat as an attachment (works with Claude and Codex). It runs over [Tailscale](https://tailscale.com),
   so both devices need Tailscale on the same tailnet; only tailnet devices can reach the temporary server, which needs the
