@@ -71,3 +71,29 @@ test("another side bar button brings the item pane back", () => {
   f.sidenav.listeners.click({target: other});
   assert.equal(f.deck.selectedPanel, f.itemDeck);
 });
+
+test("base64 encoding matches Buffer for data larger than one chunk", () => {
+  const bytes = Uint8Array.from({length: 20000}, (_, i) => (i * 7) % 256);
+  assert.equal(webchat.toBase64(bytes, text => Buffer.from(text, "latin1").toString("base64")), Buffer.from(bytes).toString("base64"));
+});
+
+test("the page script prefers the any-file input over image-only ones", () => {
+  // Evaluate the page script against a stub page to check input selection without a browser.
+  const sent = [];
+  let handler = null;
+  const input = (accept, id) => ({disabled: false, id, getAttribute: () => accept, dispatchEvent() {}});
+  const inputs = [input("image/*", "photos"), input("", "files"), input("image/*", "camera")];
+  const content = {document: {querySelectorAll: () => inputs}, atob: x => Buffer.from(x, "base64").toString("latin1"),
+    DataTransfer: class { constructor() { this.items = {add: file => { this.file = file; }}; } get files() { return [this.file]; } },
+    File: class { constructor(parts, name) { this.name = name; } }, Event: class {}};
+  const Cu = {cloneInto: value => value};
+  new Function("addMessageListener", "sendAsyncMessage", "content", "Cu", webchat.FRAME_SCRIPT)((_, fn) => { handler = fn; }, (_, data) => sent.push(data), content, Cu);
+  handler({data: {b64: Buffer.from("hi").toString("base64"), name: "paper.pdf", type: "application/pdf", ext: "pdf"}});
+  assert.deepEqual(sent[0], {ok: true});
+  assert.equal(inputs[1].files[0].name, "paper.pdf");
+  assert.equal(inputs[0].files, undefined);
+  // Only image inputs: report instead of uploading.
+  inputs.splice(1, 1);
+  handler({data: {b64: "", name: "paper.pdf", type: "application/pdf", ext: "pdf"}});
+  assert.match(sent[1].error, /does not take/);
+});
