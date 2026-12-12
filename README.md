@@ -39,7 +39,7 @@ The assistant needs the [Claude](https://docs.claude.com/en/docs/claude-code) or
   `/` commands and `$` skills are supported. Replies stream in as they are written and render Markdown (headings, bold, lists, code, tables) and `$math$`.
   Next to it, the **ChatGPT** button opens chatgpt.com in its own side-pane view. It is the regular website: sign in once, and the
   conversation stays while you switch papers. It cannot see your library by itself; **Attach paper** puts the open paper's file
-  into ChatGPT's message box (like choosing it in the file dialog; files over 50 MB are refused). For notes and edits, use the Claude/Codex chat.
+  into ChatGPT's message box (like choosing it in the file dialog; files over 50 MB are refused). Links that leave ChatGPT (such as citations) open in your computer's default browser. For notes and edits, use the Claude/Codex chat.
 - **iPhone photos**: the 📱 button in the chat shows a QR code; scan it with the iPhone camera and every photo you take
   lands in the chat as an attachment (works with Claude and Codex). It runs over [Tailscale](https://tailscale.com),
   so both devices need Tailscale on the same tailnet; only tailnet devices can reach the temporary server, which needs the

@@ -97,3 +97,26 @@ test("the page script prefers the any-file input over image-only ones", () => {
   handler({data: {b64: "", name: "paper.pdf", type: "application/pdf", ext: "pdf"}});
   assert.match(sent[1].error, /does not take/);
 });
+
+test("links that leave ChatGPT are sent to the default browser, the rest stay in the pane", () => {
+  const sent = [], handlers = {};
+  const content = {URL};
+  const code = webchat.LINK_SCRIPT.replace("__INTERNAL__", () => webchat.INTERNAL_HOSTS.source.replace(/\\/g, "\\\\"));
+  new Function("sendAsyncMessage", "addEventListener", "content", code)((name, data) => sent.push(data.url), (type, fn) => { handlers[type] = fn; }, content);
+  const click = (href, {target = "", button = 0, ctrlKey = false} = {}) => {
+    const anchor = {href, target};
+    const event = {button, ctrlKey, metaKey: false, shiftKey: false, defaultPrevented: false, prevented: false,
+      target: {closest: () => anchor}, preventDefault() { this.prevented = true; }, stopPropagation() {}};
+    handlers.click(event);
+    return event.prevented;
+  };
+  assert.equal(click("https://arxiv.org/abs/2012.09811"), true);
+  assert.equal(click("https://example.org/x", {target: "_blank"}), true);
+  assert.equal(click("https://help.openai.com/a", {target: "_blank"}), true, "a new-tab link opens outside even on an OpenAI site");
+  assert.equal(click("https://chatgpt.com/c/123"), false, "same-tab links inside ChatGPT stay");
+  assert.equal(click("https://auth.openai.com/log-in"), false, "sign-in stays in the pane");
+  assert.equal(click("https://notchatgpt.com/x"), true, "look-alike hosts are external");
+  assert.equal(click("javascript:void(0)"), false);
+  assert.equal(click("https://example.org/y", {button: 2}), false, "right click is left alone");
+  assert.deepEqual(sent, ["https://arxiv.org/abs/2012.09811", "https://example.org/x", "https://help.openai.com/a", "https://notchatgpt.com/x"]);
+});
