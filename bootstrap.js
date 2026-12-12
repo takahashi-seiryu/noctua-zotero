@@ -544,7 +544,9 @@ async function startup({id, version, rootURI}) {
   NoctuaNotes.installWebChat = window => {
     if (NoctuaNotes.webChats.has(window) || window.closed) return;
     try {
-      const handle = scope.NoctuaWebChat.install({window, Zotero,
+      const handle = scope.NoctuaWebChat.install({window, Zotero, IOUtils,
+        // The paper open in the selected reader tab.
+        paper:() => { try { const reader = Zotero.Reader.getByTabID(window.Zotero_Tabs?.selectedID); const item = reader ? Zotero.Items.get(reader.itemID) : null; return item && !item.deleted && item.isFileAttachment() ? item : null; } catch (_) { return null; } },
         icon:"chrome://noctuanotes/content/icons/chatgpt.svg", darkIcon:"chrome://noctuanotes/content/icons/chatgpt-dark.svg", title:"ChatGPT"});
       if (handle) NoctuaNotes.webChats.set(window, handle);
     } catch (error) { Zotero.logError(error); }

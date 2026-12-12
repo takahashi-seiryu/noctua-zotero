@@ -772,6 +772,7 @@ print(json.dumps({"type":"result","subtype":"success","result":"NOTE-PAPER-OK pa
           assert(deck.selectedPanel===webView&&web.classList.contains("highlight"),"Pressing the ChatGPT button should swap the pane for the web view");
           let webBrowser=null;for(let n=0;n<50&&!webBrowser;n++){await new Promise(r=>setTimeout(r,100));webBrowser=webView.querySelector("browser");}
           assert(webBrowser&&webBrowser.getAttribute("src")==="https://chatgpt.com/","The web view should point at chatgpt.com");
+          assert(webView.querySelector("button")?.textContent==="Attach paper","The web view should offer an Attach paper button");
           web.querySelector(".btn").click();
           assert(deck.selectedPanel!==webView,"Pressing the ChatGPT button again should bring the item pane back");}
         wrapper.querySelector(".btn").click();
