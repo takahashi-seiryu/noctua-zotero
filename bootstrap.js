@@ -444,6 +444,12 @@ async function startup({id, version, rootURI}) {
           isOpen: () => !!splitView?.isOpen
         };
         entry.split = split;
+        // The live Noctua note behind a \noteref key, or null for papers, other files and trashed notes.
+        const noteSource = key => {
+          const note = /^[A-Z0-9]{8}$/.test(key) && Zotero.Items.getByLibraryAndKey(libraryID, key);
+          if (!note || note.deleted || !storage.isSource(note)) return null;
+          return note.parentID && Zotero.Items.get(note.parentID)?.deleted ? null : note;
+        };
         const args = {session, doc, draft, split, storage, model:scope.NoctuaNotesModel, references, imported:!!imported, hasPaper:readsPaper,
           appearance:this.appearance, ui:this.uiState,
           agent:{
@@ -462,6 +468,15 @@ async function startup({id, version, rootURI}) {
           async openCitation(key) {
             const cited=Zotero.Items.getByLibraryAndKey(libraryID,key);
             return !!cited && !cited.deleted && await split.showItem(cited);
+          },
+          noteTitle:key => {
+            const note=noteSource(key);
+            return note ? note.getField("title") || "Untitled note" : null;
+          },
+          openNote:async key => {
+            const note=noteSource(key);
+            if(!note)throw new Error("This note is no longer in My Library.");
+            await this.open({item:note,owner});
           },
           parentTitle:parent?.getField("title") || "My Library",
           exportSource:(document, editorWindow) => this.writeExport(document, editorWindow),

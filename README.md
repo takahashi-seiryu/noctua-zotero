@@ -18,7 +18,7 @@ The assistant needs the [Claude](https://docs.claude.com/en/docs/claude-code) or
 - **Create**: right-click a paper → **New Item Noctua Note**, or **New Standalone Noctua Note** (in the selected collection).
   Open an existing one by double-clicking it or from the 🦉 **Noctua Notes** section in the right pane.
 - **Edit**: click a block to edit its source with a live preview (beside or below, see Settings). `Esc` or `Cmd/Ctrl+Enter` finishes.
-  Text blocks support LaTeX (equations, theorems, labels/references, `\cite{…}` with autocomplete) and basic Markdown
+  Text blocks support LaTeX (equations, theorems, labels/references, `\cite{…}` with autocomplete, `\noteref{NOTEKEY}` links to other notes) and basic Markdown
   (headings, lists, quotes, code, bold/italic). Drawings are pressure-sensitive vector ink; images (PNG/JPEG/WebP/GIF/SVG),
   tables and YouTube links work too. Press **Guide** in the editor for shortcuts and syntax.
 - **Save**: automatic; the top bar shows the status and last-saved time. `Cmd/Ctrl+S` flushes at once.
