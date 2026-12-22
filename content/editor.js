@@ -258,6 +258,12 @@ window.startNoctuaNotes = function (host) {
           keys.forEach(key=>cited.add(key));
           return host.references?.renderCitation(keys,opts) || keys.map(key=>`<span class="cite">[${esc(key)}]</span>`).join(", ");
         },
+        // \noteref{KEY}: another Noctua note, shown by its current title.
+        noteref:key=>{
+          const title=host.noteTitle?.(key);
+          return title==null ? `<span class="tex-missing" title="No Noctua note with this key in My Library">${esc(key)}?</span>`
+            : `<a class="cite" data-noctua-note="${esc(key)}" href="#" title="Open this note">${esc(title)}</a>`;
+        },
         image:path=>doc.media?.[path] || null
       });
       $("references").innerHTML=host.references?.references([...cited]) || "";
@@ -576,6 +582,12 @@ window.startNoctuaNotes = function (host) {
         entry.scrollIntoView({block:"center",behavior:"smooth"});
         entry.classList.remove("tex-flash");void entry.offsetWidth;entry.classList.add("tex-flash");setTimeout(()=>entry.classList.remove("tex-flash"),1600);
       }).catch(report);
+      return;
+    }
+    const note=e.target.closest("[data-noctua-note]");
+    if(note) {
+      e.preventDefault();e.stopPropagation();
+      Promise.resolve(host.openNote?.(note.dataset.noctuaNote)).catch(report);
       return;
     }
     const anchor=e.target.closest("a[href]");

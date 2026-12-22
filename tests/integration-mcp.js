@@ -80,6 +80,19 @@
     assert(wrongText,"Mismatched original text accepted");
     assert((await call("read_note",{key:multi.key})).revision===updated.revision,"A rejected write changed the note");
     result.passed.push("request_id replay returns the receipt; reuse, stale revision and mismatched original text are rejected without writing");
+    // \\noteref: current title, click opens the note, unknown keys and papers are marked, titles stay text.
+    const linked=await call("create_note",{title:"Linked <img src=x onerror=alert(1)> concept",text:"Target",request_id:uuid()});
+    const linker=await call("create_note",{title:"Linking note",text:`See \\noteref{${linked.key}}, \\noteref{ZZZZZZZZ} and \\noteref{${paper.key}}.`,request_id:uuid()});
+    const lw=await NoctuaNotes.open({item:Zotero.Items.getByLibraryAndKey(paper.libraryID,linker.key)});
+    for(let n=0;n<100&&!lw.document.querySelector("[data-noctua-note]");n++)await new Promise(r=>setTimeout(r,100));
+    const anchors=[...lw.document.querySelectorAll("[data-noctua-note]")];
+    assert(anchors.length===1 && anchors[0].textContent==="Linked <img src=x onerror=alert(1)> concept" && !lw.document.querySelector(".nb-view img"),"Note link title wrong or unescaped");
+    assert([...lw.document.querySelectorAll(".nb-view .tex-missing")].map(e=>e.textContent).join()==="ZZZZZZZZ?,"+paper.key+"?","Unknown note keys not marked");
+    anchors[0].dispatchEvent(new lw.MouseEvent("click",{bubbles:true,cancelable:true}));
+    let opened=null;for(let n=0;n<100&&!opened;n++){await new Promise(r=>setTimeout(r,100));opened=[...NoctuaNotes.tabs.values()].find(e=>e.session.item?.key===linked.key&&e.editorWindow?.NoctuaNotesEditor);}
+    assert(opened && opened.owner.Zotero_Tabs.selectedID===opened.id,"Clicking a note link did not open the note");
+    assert(lw.NoctuaNotesEditor.remoteState().dirty===false && !lw.NoctuaNotesEditor.remoteState().busy,"Clicking a note link changed the linking note");
+    result.passed.push("Note links show the current title, open the note, and mark unknown keys");
     const status=async headers=>{try{return (await Zotero.HTTP.request("POST",url,{headers:{"Content-Type":"application/json","Zotero-Allowed-Request":"1",...headers},body:'{"operation":"status"}',successCodes:false})).status;}catch(e){return e.status;}};
     assert(await status({Authorization:"Bearer "+"0".repeat(token.trim().length)})===403,"Wrong token accepted");
     // Disabled by preference: the endpoint is absent (404), as in an unconfigured installation.
