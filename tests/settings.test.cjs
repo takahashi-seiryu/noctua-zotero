@@ -20,9 +20,9 @@ async function fixture(value, failPane=false) {
   const service=await settings.create({Zotero,pluginID:"noctua@test",rootURI:"file:///plugin/"}).catch(error=>error);
   return {service,Zotero,writes,opened,errors,get registration(){return registration;},get removed(){return removed;},get unregistered(){return unregistered;},external(next){value=next;observer?.();},externalPreview(next){previewValue=next;previewObserver?.();},setWidth(next){widthValue=next;inkObservers.forEach(fn=>fn());},setFont(key,next){fontValues[key]=next;inkObservers.forEach(fn=>fn());},setInk(key,next){inkValues[key]=next;inkObservers.forEach(fn=>fn());}};
 }
-test("missing and invalid preferences use light; system requires an explicit selection",async()=>{
+test("missing and invalid preferences use Auto, stored as system",async()=>{
   for(const value of [undefined,null,"",false,1,"auto","DARK","system "]) {
-    const f=await fixture(value);assert.equal(f.service.appearance.getTheme(),"light");assert.deepEqual(f.writes,[]);f.service.destroy();
+    const f=await fixture(value);assert.equal(f.service.appearance.getTheme(),"system");assert.deepEqual(f.writes,[]);f.service.destroy();
   }
   const f=await fixture("system");assert.equal(f.service.appearance.getTheme(),"system");
   for(const value of ["auto",undefined,null,0])assert.throws(()=>f.service.appearance.setTheme(value),TypeError);
@@ -33,8 +33,8 @@ test("native pref changes propagate across tabs and isolate failing subscribers"
   const first=f.service.appearance.subscribe(value=>a.push(value));
   f.service.appearance.subscribe(()=>{throw Error("Closed tab");});
   f.service.appearance.subscribe(value=>b.push(value));
-  f.service.appearance.setTheme("dark");f.external("system");f.external("invalid");f.external("also invalid");
-  assert.deepEqual(a,["dark","system","light"]);assert.deepEqual(b,a);assert.equal(f.errors.length,3);
+  f.service.appearance.setTheme("dark");f.external("light");f.external("invalid");f.external("also invalid");
+  assert.deepEqual(a,["dark","light","system"]);assert.deepEqual(b,a);assert.equal(f.errors.length,3);
   first();first();f.external("dark");assert.equal(a.length,3);assert.equal(b.length,4);
   f.service.destroy();f.external("light");assert.equal(b.length,4);
 });
@@ -58,7 +58,7 @@ test("native XHTML controls bind directly to the persistent plugin preference",(
 p=E.parse('content/preferences.xhtml').getroot()
 n={'x':'http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul'}
 assert p.attrib['id']=='noctua-notes-preferences'
-assert [e.attrib['value'] for e in p.findall('.//x:menuitem',n)]==['light','dark','system','times','georgia','palatino','sans','right','below']
+assert [e.attrib['value'] for e in p.findall('.//x:menuitem',n)]==['system','light','dark','times','georgia','palatino','sans','right','below']
 assert p.find('.//x:label[@control="noctua-notes-theme"]',n) is not None
 assert [m.attrib['preference'] for m in p.findall('.//x:menulist',n)]==['extensions.noctua-notes.theme','extensions.noctua-notes.fontFamily','extensions.noctua-notes.previewPosition']
 `],{cwd:require("node:path").join(__dirname,".."),encoding:"utf8"});

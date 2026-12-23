@@ -5,12 +5,14 @@ window.startPaperChat = function (host) {
   store.attach?.(host?.ui);
   NoctuaIcons.hydrate();
   const root = document.documentElement;
+  const media = window.matchMedia?.("(prefers-color-scheme: dark)");
   const applyTheme = () => {
-    let mode = "light";
-    try { mode = host?.appearance?.getTheme?.() || "light"; } catch (_) {}
-    root.dataset.theme = mode === "system" ? (window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light") : mode;
+    let mode;
+    try { mode = host?.appearance?.getTheme?.(); } catch (_) {}
+    root.dataset.theme = NoctuaAppearance.resolve(NoctuaAppearance.normalize(mode), media);
   };
   applyTheme();
+  media?.addEventListener("change", applyTheme);
   try { host?.appearance?.subscribe?.(applyTheme); } catch (_) {}
   const report = error => { try { host?.onError?.(error); } catch (_) {} };
   return NoctuaChat.mount({

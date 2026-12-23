@@ -18,29 +18,32 @@ var store = {
 };
 
 // Appearance is a plugin preference, independent of note content and undo history.
-// Only an explicitly saved "system" mode follows the operating system.
+// "system" is shown as Auto and is the default: it follows the operating system.
 var NoctuaAppearance = {
-  normalize(value) { return ["light", "dark", "system"].includes(value) ? value : "light"; },
+  normalize(value) { return ["light", "dark", "system"].includes(value) ? value : "system"; },
+  LABELS: { system: "Auto", light: "Light", dark: "Dark" },
+  // The top-right button steps through the modes in this order.
+  NEXT: { system: "light", light: "dark", dark: "system" },
+  resolve(mode, media) { return mode === "system" ? (media?.matches ? "dark" : "light") : mode; },
   mount({ appearance, document, window, refresh = () => {}, onError = () => {} }) {
     const toggle = document.getElementById("theme-toggle");
     const settings = document.getElementById("open-settings");
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    let mode = "light", disposed = false;
+    let mode = "system", disposed = false;
     function read() {
       try { return NoctuaAppearance.normalize(appearance?.getTheme?.()); }
-      catch (error) { onError(error); return "light"; }
+      catch (error) { onError(error); return "system"; }
     }
     function apply() {
       if (disposed) return;
-      const theme = mode === "system" ? (media?.matches ? "dark" : "light") : mode;
+      const theme = NoctuaAppearance.resolve(mode, media);
       const changed = document.documentElement.dataset.theme !== theme;
       document.documentElement.dataset.theme = theme;
-      const dark = theme === "dark";
-      toggle.setAttribute("aria-pressed", String(dark));
-      toggle.title = dark ? "Switch to light theme" : "Switch to dark theme";
-      toggle.querySelector("[data-theme-label]").textContent = dark ? "Dark" : "Light";
-      toggle.querySelector("[data-theme-icon='light']").hidden = dark;
-      toggle.querySelector("[data-theme-icon='dark']").hidden = !dark;
+      const { LABELS, NEXT } = NoctuaAppearance;
+      toggle.setAttribute("aria-label", "Theme: " + LABELS[mode]);
+      toggle.title = `Theme: ${LABELS[mode]}. Switch to ${LABELS[NEXT[mode]]}`;
+      toggle.querySelector("[data-theme-label]").textContent = LABELS[mode];
+      for (const name of Object.keys(LABELS)) toggle.querySelector(`[data-theme-icon='${name}']`).hidden = name !== mode;
       if (changed) refresh();
     }
     function readPreview() {
@@ -63,7 +66,7 @@ var NoctuaAppearance = {
       try { if (typeof Ink !== "undefined" && appearance?.getInkColors) Ink.setPalette(appearance.getInkColors()); } catch (error) { onError(error); } }
     function osChanged() { if (mode === "system") apply(); }
     function toggleTheme() {
-      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      const next = NoctuaAppearance.NEXT[mode];
       try {
         appearance?.setTheme?.(next);
         mode = next;

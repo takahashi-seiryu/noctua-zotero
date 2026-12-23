@@ -12,7 +12,7 @@ linked source or official distribution. Do not draw approximate replacements.
 Keep the applicable icon license and attribution in the repository.
 Use consistent icon dimensions, stroke widths, accessible names, spacing,
 typography, and theme colors throughout the editor and plugin settings.
-The default editor theme is light with a white background.
+The default editor theme is Auto (stored as `system`), which follows the operating system. Light uses a white background.
 
 ## Development
 
