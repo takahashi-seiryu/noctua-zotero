@@ -20,33 +20,38 @@ function preference(initial) {
 function fixture(appearance, dark=true) {
   const context=vm.createContext({});vm.runInContext(platform,context);
   const toggle=target(), settings=target(), media=Object.assign(target(),{matches:dark}), window=target();
-  const label={},light={},darkIcon={};
-  toggle.querySelector=selector=>selector==='[data-theme-label]' ? label : selector.includes("'light'") ? light : darkIcon;
+  const label={},light={},darkIcon={},auto={};
+  toggle.querySelector=selector=>selector==='[data-theme-label]' ? label : selector.includes("'light'") ? light : selector.includes("'system'") ? auto : darkIcon;
   const document={documentElement:{dataset:{}},getElementById:id=>id==='theme-toggle'?toggle:settings};
   window.matchMedia=()=>media;
   let refreshes=0;const errors=[];
   const destroy=context.NoctuaAppearance.mount({appearance,document,window,refresh:()=>refreshes++,onError:error=>errors.push(error)});
-  return {toggle,settings,media,window,label,light,darkIcon,document,destroy,errors,get refreshes(){return refreshes;},get theme(){return document.documentElement.dataset.theme;}};
+  return {toggle,settings,media,window,label,light,darkIcon,auto,document,destroy,errors,get refreshes(){return refreshes;},get theme(){return document.documentElement.dataset.theme;}};
 }
-test("missing and invalid preferences default to light even on a dark OS",()=>{
+test("missing and invalid preferences default to Auto; the button steps Auto, Light, Dark, Auto",()=>{
   for(const appearance of [undefined,preference('invalid')]) {
     const f=fixture(appearance);
-    assert.equal(f.theme,'light');assert.equal(f.label.textContent,'Light');assert.equal(f.toggle['aria-pressed'],'false');
-    assert.equal(f.darkIcon.hidden,true);assert.equal(f.settings.disabled,true);
-    f.media.emit('change');assert.equal(f.theme,'light');assert.equal(f.refreshes,1);
-    f.toggle.emit('click');assert.equal(f.theme,'dark');assert.equal(f.toggle.title,'Switch to light theme');
+    const shown=()=>[f.label.textContent,f.theme,!f.auto.hidden,!f.light.hidden,!f.darkIcon.hidden];
+    assert.deepEqual(shown(),['Auto','dark',true,false,false]);assert.equal(f.settings.disabled,true);
+    f.media.matches=false;f.media.emit('change');assert.equal(f.theme,'light');
+    f.media.matches=true;f.media.emit('change');assert.equal(f.theme,'dark');
+    assert.equal(f.toggle.title,'Theme: Auto. Switch to Light');
+    f.toggle.emit('click');assert.deepEqual(shown(),['Light','light',false,true,false]);
+    f.toggle.emit('click');assert.deepEqual(shown(),['Dark','dark',false,false,true]);assert.equal(f.toggle['aria-label'],'Theme: Dark');
+    f.toggle.emit('click');assert.deepEqual(shown(),['Auto','dark',true,false,false]);
   }
 });
-test("explicit system mode follows OS changes; toggling saves a fixed theme for all tabs",()=>{
+test("Auto follows OS changes; a fixed theme does not, and the choice reaches all tabs",()=>{
   const appearance=preference('system'), first=fixture(appearance), second=fixture(appearance);
   assert.equal(first.theme,'dark');
   first.media.matches=false;first.media.emit('change');assert.equal(first.theme,'light');assert.equal(first.refreshes,2);
-  first.toggle.emit('click');assert.deepEqual(appearance.writes,['dark']);assert.equal(first.theme,'dark');assert.equal(second.theme,'dark');
-  first.media.emit('change');assert.equal(first.theme,'dark');assert.equal(first.refreshes,3);
-  second.toggle.emit('click');assert.equal(first.theme,'light');assert.equal(second.theme,'light');
+  first.toggle.emit('click');assert.deepEqual(appearance.writes,['light']);assert.equal(first.theme,'light');assert.equal(second.theme,'light');
+  first.media.matches=true;first.media.emit('change');assert.equal(first.theme,'light');assert.equal(first.refreshes,2);
+  second.toggle.emit('click');assert.equal(first.theme,'dark');assert.equal(second.theme,'dark');
+  second.toggle.emit('click');first.media.matches=false;first.media.emit('change');assert.equal(first.theme,'light');assert.equal(second.theme,'dark');
   first.window.emit('unload');first.destroy();assert.equal(appearance.listeners.size,1);
   assert.equal(first.media.listeners.get('change').size,0);assert.equal(first.toggle.listeners.get('click').size,0);
-  appearance.setTheme('dark');assert.equal(first.theme,'light');assert.equal(second.theme,'dark');
+  appearance.setTheme('light');appearance.setTheme('dark');assert.equal(first.theme,'light');assert.equal(second.theme,'dark');
   second.destroy();assert.equal(appearance.listeners.size,0);
 });
 test("settings opens through the host and reports failures",async()=>{
@@ -117,4 +122,13 @@ test("the editor's settings store works without localStorage by using the plugin
   assert.equal(saved["ui.agent.width"],"480");assert.equal(store.get("agent.width"),"480");
   assert.equal(store.get("missing"),null);
   store.attach({});store.set("b","2");assert.equal(saved["ui.b"],"2");  // an invalid backend is ignored
+});
+
+test("the paper chat follows the OS in Auto while it is open",()=>{
+  const context=vm.createContext({NoctuaIcons:{hydrate(){}},NoctuaChat:{mount(){}}}), media=Object.assign(target(),{matches:false}), root={dataset:{}};
+  context.window=context;context.document={documentElement:root};context.matchMedia=()=>media;
+  vm.runInContext(platform+fs.readFileSync(require.resolve("../content/paper-chat.js"),"utf8"),context);
+  const appearance=preference(undefined);context.startPaperChat({appearance});assert.equal(root.dataset.theme,'light');
+  media.matches=true;media.emit('change');assert.equal(root.dataset.theme,'dark');
+  appearance.setTheme('light');media.emit('change');assert.equal(root.dataset.theme,'light');
 });

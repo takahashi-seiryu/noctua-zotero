@@ -1,4 +1,4 @@
-/* Light is the default, including on systems using dark appearance. */
+/* Base colors are light; platform.js sets data-theme from the saved mode (Auto by default). */
 :root{color-scheme:light;--np-page:#fff;--np-ink:#24262b;--np-muted:#626770;--np-line:#dce0e5;--np-raise:#f5f6f8;--np-link:#315eaa;--np-warn:#b42332;--np-link-ink:#fff;--np-primary:#315eaa;--np-primary-hover:#264c8c;--np-disabled:#747a84;--np-ink-filter:invert(1) hue-rotate(180deg);--font-ui:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--ui-font-scale:1}
 :root[data-theme="dark"]{color-scheme:dark;--np-page:#202226;--np-ink:#eceef1;--np-muted:#b0b6c0;--np-line:#454a53;--np-raise:#2b2e34;--np-link:#a5c4ff;--np-warn:#ffadb4;--np-primary:#a5c4ff;--np-primary-hover:#c4d8ff;--np-link-ink:#172b4c;--np-disabled:#a2a9b4;--np-ink-filter:none}
 *{box-sizing:border-box}

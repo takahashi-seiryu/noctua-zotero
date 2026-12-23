@@ -49,7 +49,7 @@ The assistant needs the [Claude](https://docs.claude.com/en/docs/claude-code) or
 
 ## Settings
 
-Zotero Settings → **Noctua Notes**: theme (light default, dark, follow system), note width (50–100%), preview position,
+Zotero Settings → **Noctua Notes**: theme (Auto by default, which follows your device; Light; Dark), note width (50–100%), preview position,
 drawing colours, author name, and the Claude/Codex provider paths. Settings survive updates.
 
 ## Storage and sync

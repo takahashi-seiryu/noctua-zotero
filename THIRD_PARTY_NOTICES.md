@@ -17,6 +17,7 @@
   icons are official [Lucide](https://lucide.dev/icons/) artwork, obtained from
   `https://github.com/lucide-icons/lucide/tree/main/icons` on 2026-11-02.
   The `eraser`, `history`, `paperclip` and `zap` icons come from lucide-static 1.66.0 (ISC), same source and treatment.
+  The `sun-moon` icon comes from lucide-static 1.95.0 (ISC), same treatment.
   Editor action icons are sized to 16px; all retain Lucide's 2-unit stroke and original paths.
 - `content/icons/claude.svg` and `content/icons/codex.svg` are the colored Claude and Codex marks from
   @lobehub/icons-static-svg (MIT). Both are trademarks of their owners (Anthropic and OpenAI) and appear
